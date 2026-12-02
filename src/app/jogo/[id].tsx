@@ -2,14 +2,27 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View,
+  ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { aplicarResposta, mod, resolverRolagem, sinal } from '@/dados';
-import { jogar, type Msg } from '@/mestre';
-import { ATRIBUTOS, NOME_ATRIBUTO, proficiencia } from '@/regras';
+import { cabe, cargaMaxima, cargaNo, kg, largar, mover, pesoDe, pesoTotal, recipientes } from '@/itens';
+import { type Fase, jogar, type Msg } from '@/mestre';
+import {
+  type Atributo, ATRIBUTOS, DESCRICAO_ATRIBUTO, DESCRICAO_PERICIA, type Ficha, type Item, NOME_ATRIBUTO, PERICIAS, proficiencia,
+  xpProximo,
+} from '@/regras';
 import { type Campanha, lerCampanha, salvarCampanha } from '@/store';
-import { Botao, C, Chip, s, Secao } from '@/ui';
+import { Ajuda, Botao, C, Chip, s, Secao } from '@/ui';
+
+const TEXTO_FASE: Record<Fase, string> = {
+  guia: 'Jev escolhendo os trechos do guia…',
+  mestre: 'O Mestre está pensando…',
+  conferindo: 'Jev conferindo a regra de ouro…',
+};
+const ehAvisoInventario = (m: Msg) => m.de === 'sistema' && m.texto.startsWith('[INVENTÁRIO]');
+const nomeItem = (g: string | { nome: string }) => (typeof g === 'string' ? g : g.nome);
 
 export default function Jogo() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -18,8 +31,20 @@ export default function Jogo() {
   const [erro, setErro] = useState<string>();
   const [entrada, setEntrada] = useState('');
   const [verFicha, setVerFicha] = useState(false);
+  const [fase, setFase] = useState<Fase>('mestre');
   const lista = useRef<FlatList<Msg>>(null);
   const alturaHeader = useHeaderHeight();
+  const insets = useSafeAreaInsets();
+  const [teclado, setTeclado] = useState(false);
+
+  // Edge-to-edge: a tela vai até atrás da barra do Android / indicador do iPhone. Com o teclado aberto, ele cobre essa faixa.
+  useEffect(() => {
+    const subs = [
+      Keyboard.addListener('keyboardDidShow', () => setTeclado(true)),
+      Keyboard.addListener('keyboardDidHide', () => setTeclado(false)),
+    ];
+    return () => subs.forEach((x) => x.remove());
+  }, []);
 
   async function enviar(base: Campanha, msg?: Msg) {
     let atual: Campanha = msg ? { ...base, mensagens: [...base.mensagens, msg] } : base;
@@ -28,12 +53,14 @@ export default function Jogo() {
     setPensando(true);
     await salvarCampanha(atual);
     try {
-      const r = await jogar(atual, atual.mensagens);
+      const r = await jogar(atual, atual.mensagens, setFase);
+      const ficha = aplicarResposta(atual.ficha, r, atual.sessaoZero.progressao ?? 'xp');
+      const subiu = ficha.nivel > atual.ficha.nivel ? ficha.nivel : undefined;
       atual = {
         ...atual,
-        ficha: aplicarResposta(atual.ficha, r),
+        ficha,
         fim: atual.fim || r.fim,
-        mensagens: [...atual.mensagens, { de: 'mestre', resposta: r }],
+        mensagens: [...atual.mensagens, { de: 'mestre', resposta: r, ...(subiu ? { subiu } : {}) }],
       };
       setC(atual);
       await salvarCampanha(atual);
@@ -55,18 +82,31 @@ export default function Jogo() {
   if (c === null) return <View style={[s.tela, s.conteudo]}><Text style={s.corpo}>Campanha não encontrada.</Text></View>;
 
   const f = c.ficha;
-  const ultima = c.mensagens[c.mensagens.length - 1];
+  const porXp = (c.sessaoZero.progressao ?? 'xp') === 'xp';
+  const proximo = xpProximo(f.nivel);
+  // Avisos de inventário (item largado) não contam como última mensagem: não somem com a rolagem pendente.
+  const ultima = c.mensagens.findLast((m) => !ehAvisoInventario(m));
   const pedido = ultima?.de === 'mestre' ? ultima.resposta.rolagem : undefined;
   const sugestoes = ultima?.de === 'mestre' && !pedido ? ultima.resposta.sugestoes : [];
-  const visiveis = c.mensagens.filter((m) => !(m.de !== 'mestre' && m.oculto));
+  const visiveis = c.mensagens.filter((m) => !(m.de !== 'mestre' && m.oculto) || ehAvisoInventario(m));
   const falar = (texto: string) => {
     if (!texto.trim() || pensando) return;
     setEntrada('');
     enviar(c, { de: 'jogador', texto: texto.trim() });
   };
 
+  // Mudanças no inventário são locais (sem IA). Largar deixa um aviso oculto que vai junto com a próxima ação.
+  const mudarItens = (itens: Item[], largados: Item[] = []) => {
+    const aviso: Msg[] = largados.length
+      ? [{ de: 'sistema', oculto: true, texto: `[INVENTÁRIO] ${f.nome} largou: ${largados.map((l) => (l.qtd > 1 ? `${l.nome} ×${l.qtd}` : l.nome)).join(', ')}` }]
+      : [];
+    const novo: Campanha = { ...c, ficha: { ...f, itens }, mensagens: [...c.mensagens, ...aviso] };
+    setC(novo);
+    void salvarCampanha(novo);
+  };
+
   return (
-    <KeyboardAvoidingView style={s.tela} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={alturaHeader}>
+    <KeyboardAvoidingView style={s.tela} behavior="padding" keyboardVerticalOffset={alturaHeader}>
       <Stack.Screen
         options={{
           title: c.historia.titulo,
@@ -83,7 +123,7 @@ export default function Jogo() {
         }}
       />
       <Text style={[s.meta, { textAlign: 'center', paddingVertical: 6, borderBottomWidth: 1, borderColor: C.borda }]}>
-        {f.nome} · Nv {f.nivel} · PV {f.pv}/{f.pvMax}{f.pv === 0 ? ' (caído)' : ''} · CA {f.ca}
+        {f.nome} · Nv {f.nivel}{porXp ? ` · XP ${f.xp}${proximo ? `/${proximo}` : ''}` : ''} · PV {f.pv}/{f.pvMax}{f.pv === 0 ? ' (caído)' : ''} · CA {f.ca}
       </Text>
 
       <FlatList
@@ -101,24 +141,28 @@ export default function Jogo() {
                   {m.resposta.pv_delta < 0 ? '💔' : '💚'} {sinal(m.resposta.pv_delta)} PV
                 </Text>
               ) : null}
-              {m.resposta.itens_ganhos?.length ? <Text style={[s.meta, { color: C.ouro }]}>+ {m.resposta.itens_ganhos.join(', ')}</Text> : null}
-              {m.resposta.marco ? <Text style={{ color: C.ouro, marginTop: 6 }}>⭐ Marco! Você subiu de nível.</Text> : null}
+              {m.resposta.itens_ganhos?.length ? <Text style={[s.meta, { color: C.ouro }]}>+ {m.resposta.itens_ganhos.map(nomeItem).join(', ')}</Text> : null}
+              {m.resposta.xp_ganho ? <Text style={[s.meta, { color: C.ouro }]}>✨ +{m.resposta.xp_ganho} XP</Text> : null}
+              {m.subiu ? <Text style={{ color: C.ouro, marginTop: 6 }}>⭐ Você subiu para o nível {m.subiu}!</Text>
+              : m.resposta.marco ? <Text style={{ color: C.ouro, marginTop: 6 }}>⭐ Marco! Você subiu de nível.</Text> : null}
             </View>
           ) : m.de === 'jogador' ? (
             <View style={{ alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: '#3b2f22', borderRadius: 12, padding: 12 }}>
               <Text style={s.corpo}>{m.texto}</Text>
             </View>
           ) : (
-            <Text style={[s.meta, { textAlign: 'center', color: C.ouro }]}>🎲 {m.texto.replace('[ROLAGEM] ', '')}</Text>
+            <Text style={[s.meta, { textAlign: 'center', color: C.ouro }]}>
+              {m.texto.startsWith('[INVENTÁRIO] ') ? `🎒 ${m.texto.slice(13)}` : `🎲 ${m.texto.replace('[ROLAGEM] ', '')}`}
+            </Text>
           )
         }
       />
 
-      <View style={{ padding: 12, gap: 8, borderTopWidth: 1, borderColor: C.borda }}>
+      <View style={{ padding: 12, paddingBottom: 12 + (teclado ? 0 : insets.bottom), gap: 8, borderTopWidth: 1, borderColor: C.borda }}>
         {pensando ? (
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
             <ActivityIndicator color={C.ouro} />
-            <Text style={s.meta}>O Mestre está pensando…</Text>
+            <Text style={s.meta}>{TEXTO_FASE[fase]}</Text>
           </View>
         ) : erro ? (
           <View style={{ gap: 6 }}>
@@ -135,7 +179,7 @@ export default function Jogo() {
         {c.fim ? <Text style={[s.meta, { color: C.ouro }]}>Aventura concluída. Conte ao Mestre suas estrelas e desejos.</Text> : null}
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <TextInput
-            style={[s.input, { flex: 1 }]}
+            style={[s.input, { flex: 1, maxHeight: 120 }]}
             placeholder="O que você faz?"
             placeholderTextColor={C.apagado}
             value={entrada}
@@ -152,25 +196,126 @@ export default function Jogo() {
       </View>
 
       <Modal visible={verFicha} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setVerFicha(false)}>
-        <ScrollView style={s.tela} contentContainerStyle={s.conteudo}>
-          <Text style={s.titulo}>{f.nome}</Text>
-          <Text style={s.meta}>{f.especie} · {f.classe} · {f.antecedente} · Nível {f.nivel}</Text>
-          <Text style={s.meta}>PV {f.pv}/{f.pvMax} · CA {f.ca} · Proficiência {sinal(proficiencia(f.nivel))}</Text>
-          <Secao titulo="Atributos">
-            {ATRIBUTOS.map((a) => (
-              <Text key={a} style={s.item}>{NOME_ATRIBUTO[a]}: {f.atributos[a]} ({sinal(mod(f.atributos[a]))})</Text>
-            ))}
-          </Secao>
-          <Secao titulo="Perícias"><Text style={s.item}>{f.pericias.join(', ')}</Text></Secao>
-          <Secao titulo="Equipamento"><Text style={s.item}>{f.equipamento.join(', ')}</Text></Secao>
-          {f.magias.length ? <Secao titulo="Magias"><Text style={s.item}>{f.magias.join(', ')}</Text></Secao> : null}
-          <Secao titulo="Sessão zero">
-            <Text style={s.item}>Linhas: {c.sessaoZero.linhas || 'nenhuma'}</Text>
-            <Text style={s.item}>Véus: {c.sessaoZero.veus || 'nenhum'}</Text>
-          </Secao>
-          <Botao titulo="Fechar" secundario onPress={() => setVerFicha(false)} />
-        </ScrollView>
+        <FichaCompleta c={c} f={f} porXp={porXp} proximo={proximo} mudarItens={mudarItens} fechar={() => setVerFicha(false)} />
       </Modal>
     </KeyboardAvoidingView>
+  );
+}
+
+function FichaCompleta({ c, f, porXp, proximo, mudarItens, fechar }: {
+  c: Campanha; f: Ficha; porXp: boolean; proximo?: number; mudarItens: (itens: Item[], largados?: Item[]) => void; fechar: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [atr, setAtr] = useState<Atributo>();
+  const [per, setPer] = useState<string>();
+  return (
+    <ScrollView style={s.tela} contentContainerStyle={[s.conteudo, { paddingBottom: 40 + insets.bottom }]}>
+      <Text style={s.titulo}>{f.nome}</Text>
+      <Text style={s.meta}>{f.especie} · {f.classe} · {f.antecedente} · Nível {f.nivel}</Text>
+      <Text style={s.meta}>PV {f.pv}/{f.pvMax} · CA {f.ca} · Proficiência {sinal(proficiencia(f.nivel))}</Text>
+      {porXp ? <Text style={s.meta}>XP {f.xp}{proximo ? ` / ${proximo} para o nível ${f.nivel + 1}` : ' (nível máximo)'}</Text> : null}
+      <Secao titulo="Atributos">
+        {ATRIBUTOS.map((a) => (
+          <Pressable key={a} onPress={() => setAtr(atr === a ? undefined : a)} accessibilityRole="button">
+            <Text style={[s.item, atr === a && { color: C.ouro }]}>{NOME_ATRIBUTO[a]}: {f.atributos[a]} ({sinal(mod(f.atributos[a]))}) ⓘ</Text>
+          </Pressable>
+        ))}
+        {atr ? <Text style={s.dica}>{DESCRICAO_ATRIBUTO[atr]}</Text> : null}
+      </Secao>
+      <Secao titulo="Perícias">
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {f.pericias.map((p) => <Chip key={p} label={p} ativo={per === p} onPress={() => setPer(per === p ? undefined : p)} />)}
+        </View>
+        {per ? <Text style={s.dica}>{per}{PERICIAS[per] ? ` (${PERICIAS[per]})` : ''}: {DESCRICAO_PERICIA[per] ?? ''} Você soma {sinal(proficiencia(f.nivel))} de proficiência.</Text> : null}
+      </Secao>
+      <Secao titulo="Inventário">
+        <Inventario f={f} mudar={mudarItens} />
+        <View style={{ marginTop: 8 }}><Ajuda t="inventario" rotulo="Como funciona" /></View>
+      </Secao>
+      {f.magias.length ? <Secao titulo="Magias"><Text style={s.item}>{f.magias.join(', ')}</Text></Secao> : null}
+      <Secao titulo="Sessão zero">
+        <Text style={s.item}>Linhas: {c.sessaoZero.linhas || 'nenhuma'}</Text>
+        <Text style={s.item}>Véus: {c.sessaoZero.veus || 'nenhum'}</Text>
+        <Text style={s.item}>Progressão: {porXp ? 'XP' : 'marcos'}</Text>
+      </Secao>
+      <Botao titulo="Fechar" secundario onPress={fechar} />
+    </ScrollView>
+  );
+}
+
+function Barra({ fracao }: { fracao: number }) {
+  return (
+    <View style={{ height: 6, borderRadius: 3, backgroundColor: C.borda, overflow: 'hidden' }}>
+      <View style={{ width: `${Math.min(100, fracao * 100)}%`, height: '100%', backgroundColor: fracao > 1 ? C.vermelho : C.ouro }} />
+    </View>
+  );
+}
+
+function confirmar(titulo: string, msg: string, faz: () => void) {
+  if (Platform.OS === 'web') {
+    if (globalThis.confirm?.(`${titulo}\n\n${msg}`)) faz();
+    return;
+  }
+  Alert.alert(titulo, msg, [{ text: 'Cancelar', style: 'cancel' }, { text: 'Largar', style: 'destructive', onPress: faz }]);
+}
+
+function Inventario({ f, mudar }: { f: Ficha; mudar: (itens: Item[], largados?: Item[]) => void }) {
+  const [aberto, setAberto] = useState<string>();
+  const recs = recipientes(f.itens);
+  const total = pesoTotal(f.itens);
+  const max = cargaMaxima(f.atributos.FOR);
+  const grupos = [{ id: 'corpo', nome: 'No corpo (equipado)', capacidade: 0 }, ...recs.map((r) => ({ id: r.id, nome: r.nome, capacidade: r.capacidade ?? 0 }))];
+  const fazer = (itens: Item[], largados?: Item[]) => { setAberto(undefined); mudar(itens, largados); };
+
+  const pedirLargar = (i: Item) => {
+    const dentro = f.itens.filter((x) => x.local === i.id);
+    confirmar(
+      `Largar ${i.nome}?`,
+      `${dentro.length ? `Vai junto o que está dentro: ${dentro.map((d) => d.nome).join(', ')}. ` : ''}O Mestre fica sabendo na sua próxima ação.`,
+      () => { const r = largar(f.itens, i.id); fazer(r.itens, r.largados); },
+    );
+  };
+
+  return (
+    <View style={{ gap: 14 }}>
+      <Text style={[s.meta, total > max && { color: C.vermelho }]}>
+        Carga {kg(total)} / {kg(max)} (FOR {f.atributos.FOR} × 7,5){total > max ? ' · acima do limite' : ''}
+      </Text>
+      {grupos.map((g) => {
+        const itens = f.itens.filter((i) => i.local === g.id);
+        const carga = cargaNo(f.itens, g.id);
+        return (
+          <View key={g.id} style={{ gap: 6 }}>
+            <Text style={s.rotulo}>{g.nome}{g.capacidade ? ` · ${kg(carga)} / ${kg(g.capacidade)}` : ''}</Text>
+            {g.capacidade ? <Barra fracao={carga / g.capacidade} /> : null}
+            {itens.length ? null : <Text style={s.meta}>Vazio</Text>}
+            {itens.map((i) => (
+              <View key={i.id}>
+                <Pressable
+                  onPress={() => setAberto(aberto === i.id ? undefined : i.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${i.nome}, ${kg(pesoDe(i))}`}
+                  style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 }}>
+                  <Text style={[s.item, { flex: 1 }, aberto === i.id && { color: C.ouro }]}>{i.nome}{i.qtd > 1 ? ` ×${i.qtd}` : ''}</Text>
+                  <Text style={s.meta}>{kg(pesoDe(i))}</Text>
+                </Pressable>
+                {aberto === i.id ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', paddingBottom: 6 }}>
+                    {i.local !== 'corpo' ? <Chip label="Equipar" onPress={() => fazer(mover(f.itens, i.id, 'corpo'))} /> : null}
+                    {i.capacidade ? null : recs.filter((r) => r.id !== i.local).map((r) =>
+                      cabe(f.itens, i, r.id)
+                        ? <Chip key={r.id} label={`Guardar em ${r.nome}`} onPress={() => fazer(mover(f.itens, i.id, r.id))} />
+                        : <Text key={r.id} style={s.meta}>{r.nome}: não cabe</Text>)}
+                    <Pressable onPress={() => pedirLargar(i)} style={[s.chip, { borderColor: C.vermelho }]} accessibilityRole="button">
+                      <Text style={[s.chipTexto, { color: C.vermelho }]}>Largar</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        );
+      })}
+    </View>
   );
 }

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { GUIA } from '@/guia';
-import { listarModelos } from '@/mestre';
-import { dicaModelo, escolherModelo, type Modelo } from '@/modelos';
+import { validarChaveJev } from '@/jev';
+import { validarChaveGemini } from '@/mestre';
+import { dicaModelo, opcoesModelo } from '@/modelos';
 import { disponivel, entrar, sair, usuario } from '@/conta';
-import { lerChave, lerModelo, limparLocal, salvarChave, salvarModelo, sincronizar } from '@/store';
-import { Botao, C, s, Secao } from '@/ui';
+import { lerChave, lerChaveJev, lerModelo, limparLocal, salvarChave, salvarChaveJev, salvarModelo, sincronizar } from '@/store';
+import { Ajuda, Botao, C, CampoComOpcoes, s, Secao } from '@/ui';
 
 const msgErro = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -15,37 +16,21 @@ export default function Config() {
   const [nome, setNome] = useState<string | null>();
   const [chave, setChave] = useState('');
   const [modelo, setModelo] = useState('');
-  const [modelos, setModelos] = useState<Modelo[]>([]);
   const [ocupado, setOcupado] = useState(false);
-  const [status, setStatus] = useState<string>();
+  const [status, setStatus] = useState<{ t: string; ok?: boolean }>();
   const [verGuia, setVerGuia] = useState(false);
-
-  // Valida a chave buscando os modelos dela e garante que o modelo salvo existe na lista.
-  const carregarModelos = useCallback(async (k: string) => {
-    setModelos([]);
-    if (!k) return;
-    try {
-      const lista = await listarModelos(k);
-      const escolhido = escolherModelo(lista.map((m) => m.id), await lerModelo());
-      setModelos(lista);
-      if (escolhido) {
-        setModelo(escolhido);
-        if (escolhido !== (await lerModelo())) await salvarModelo(escolhido);
-      }
-      setStatus(lista.length ? undefined : 'Sua chave não tem nenhum modelo de texto disponível.');
-    } catch (e) {
-      setStatus(`Chave inválida: ${msgErro(e)}`);
-    }
-  }, []);
+  const [jev, setJev] = useState(false);
+  const [jevEntrada, setJevEntrada] = useState('');
+  const [jevStatus, setJevStatus] = useState<string>();
 
   const recarregar = useCallback(
-    () => Promise.all([lerChave(), lerModelo(), usuario()]).then(([k, m, u]) => {
+    () => Promise.all([lerChave(), lerModelo(), usuario(), lerChaveJev()]).then(([k, m, u, j]) => {
       setChave(k ?? '');
       setModelo(m);
       setNome(u?.nome ?? null);
-      return carregarModelos(k ?? '');
+      setJev(!!j);
     }),
-    [carregarModelos],
+    [],
   );
 
   useEffect(() => { recarregar(); }, [recarregar]);
@@ -53,12 +38,14 @@ export default function Config() {
   const tarefa = async (f: () => Promise<void>) => {
     setOcupado(true);
     setStatus(undefined);
-    try { await f(); } catch (e) { setStatus(msgErro(e)); } finally { setOcupado(false); }
+    try { await f(); } catch (e) { setStatus({ t: msgErro(e) }); } finally { setOcupado(false); }
   };
 
   const salvar = () => tarefa(async () => {
-    await salvarChave(chave.trim());
-    await carregarModelos(chave.trim());
+    const k = chave.trim();
+    if (k) await validarChaveGemini(k);
+    await salvarChave(k);
+    setStatus({ t: k ? '✓ Chave salva' : 'Chave apagada', ok: true });
   });
 
   const login = () => tarefa(async () => {
@@ -70,12 +57,29 @@ export default function Config() {
   const logout = () =>
     Alert.alert(
       'Sair da conta?',
-      'Isso apaga DESTE aparelho a chave do Gemini, o modelo escolhido, suas partidas e as histórias que você criou. Tudo continua salvo na sua conta Google e volta quando você entrar de novo.',
+      'Isso apaga DESTE aparelho as chaves do Gemini e do Jev, o modelo escolhido, suas partidas e as histórias que você criou. Tudo continua salvo na sua conta Google e volta quando você entrar de novo.',
       [
         { text: 'Cancelar', style: 'cancel' },
         { text: 'Sair', style: 'destructive', onPress: () => tarefa(async () => { await sair?.(); await limparLocal(); await recarregar(); }) },
       ],
     );
+
+  // A chave do Jev só é salva depois de validada; desligar apaga do aparelho e da conta.
+  const ligarJev = async () => {
+    setOcupado(true);
+    setJevStatus(undefined);
+    try {
+      await validarChaveJev(jevEntrada.trim());
+      await salvarChaveJev(jevEntrada.trim());
+      setJev(true);
+      setJevEntrada('');
+    } catch (e) {
+      setJevStatus(msgErro(e));
+    } finally {
+      setOcupado(false);
+    }
+  };
+  const desligarJev = () => tarefa(async () => { await salvarChaveJev(''); setJev(false); });
 
   const escolher = async (id: string) => {
     setModelo(id);
@@ -110,6 +114,9 @@ export default function Config() {
           <Text style={[s.meta, { marginBottom: 8 }]}>
             {nome ? 'Fica neste aparelho e na sua conta. É enviada só ao Google.' : 'Fica guardada só neste aparelho e é enviada apenas ao Google.'}
           </Text>
+          <Text style={[s.meta, { marginBottom: 8 }]}>
+            Ative o faturamento da chave no AI Studio: no plano pago o Google não usa suas conversas para treinar.
+          </Text>
           <TextInput
             style={s.input}
             placeholder="Cole sua chave da API"
@@ -124,34 +131,62 @@ export default function Config() {
             Pegar uma chave no Google AI Studio →
           </Text>
           <Botao titulo="Salvar chave" desabilitado={ocupado} onPress={salvar} />
+          <View style={{ marginTop: 8 }}><Ajuda t="chave-gemini" /></View>
         </Secao>
 
         {ocupado ? <ActivityIndicator color={C.ouro} /> : null}
-        {status ? <Text style={{ color: C.vermelho }}>{status}</Text> : null}
+        {status ? <Text style={{ color: status.ok ? C.verde : C.vermelho }}>{status.t}</Text> : null}
 
-        {modelos.length ? (
-          <Secao titulo="Modelo de IA">
-            {modelos.map((m) => (
-              <Pressable
-                key={m.id}
-                onPress={() => escolher(m.id)}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: modelo === m.id }}
-                style={{ flexDirection: 'row', gap: 10, paddingVertical: 8, alignItems: 'center' }}>
-                <Text style={{ color: modelo === m.id ? C.ouro : C.apagado, fontSize: 18 }}>{modelo === m.id ? '●' : '○'}</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={[s.corpo, modelo === m.id && { color: C.ouro }]}>{m.nome}</Text>
-                  {dicaModelo(m.id) ? <Text style={s.meta}>{dicaModelo(m.id)}</Text> : null}
-                </View>
-              </Pressable>
-            ))}
-          </Secao>
-        ) : null}
+        <Secao titulo="Modelo de IA">
+          <CampoComOpcoes
+            unico
+            opcoes={opcoesModelo().map((m) => m.id)}
+            valor={modelo ? [modelo] : []}
+            onChange={([id]) => escolher(id)}
+            rotulo={(id) => opcoesModelo().find((m) => m.id === id)?.nome ?? id}
+            info={(id) => dicaModelo(id)}
+            placeholder="Outro modelo: digite o nome exato"
+          />
+          <View style={{ marginTop: 8 }}><Ajuda t="modelo" rotulo="Modelos e custo" /></View>
+        </Secao>
+
+        <Secao titulo="Jev (opcional)">
+          <Text style={[s.meta, { marginBottom: 8 }]}>
+            O Jev lê o guia e manda ao Mestre só o que importa na cena (menos tokens do Gemini) e confere cada resposta contra o
+            guia. Gasta créditos do Jev.
+          </Text>
+          {jev ? (
+            <>
+              <Text style={[s.corpo, { color: C.verde, marginBottom: 8 }]}>✓ Jev ligado</Text>
+              <Botao titulo="Desligar Jev" secundario desabilitado={ocupado} onPress={desligarJev} />
+            </>
+          ) : (
+            <>
+              <TextInput
+                style={s.input}
+                placeholder="Cole sua chave do Jev"
+                placeholderTextColor={C.apagado}
+                value={jevEntrada}
+                onChangeText={setJevEntrada}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <Text style={[s.meta, { color: C.ouro, marginVertical: 8 }]} onPress={() => Linking.openURL('https://console.typesafe.ai/keys')}>
+                Pegar uma chave do Jev →
+              </Text>
+              <Botao titulo="Ligar Jev" desabilitado={ocupado || !jevEntrada.trim()} onPress={ligarJev} />
+            </>
+          )}
+          {jevStatus ? <Text style={{ color: C.vermelho, marginTop: 8 }}>{jevStatus}</Text> : null}
+          <View style={{ marginTop: 8 }}><Ajuda t="jev" /></View>
+        </Secao>
 
         <Secao titulo="A regra de ouro">
           <Text style={s.item}>
             Todo o Mestre e a criação de histórias seguem o Guia Completo de D&D (edição de novembro de 2026), enviado na íntegra
-            à IA em cada jogada. Nenhuma IA pode fugir dele.
+            à IA em cada jogada. Com o Jev ligado, vão os trechos da cena e o Jev confere cada resposta contra o guia inteiro; se
+            ela fugir, o Mestre refaz com o guia completo. Nenhuma IA pode fugir dele.
           </Text>
           <Text style={[s.meta, { color: C.ouro, marginTop: 8 }]} onPress={() => setVerGuia(!verGuia)}>
             {verGuia ? 'Esconder o Guia' : 'Ler o Guia'}
@@ -163,6 +198,10 @@ export default function Config() {
           Regras de jogo: System Reference Document 5.2.1 (SRD 5.2.1), da Wizards of the Coast LLC, disponível em
           https://dnd.wizards.com/resources/systems-reference-document e licenciado sob Creative Commons Attribution 4.0
           International (https://creativecommons.org/licenses/by/4.0/legalcode).
+        </Text>
+        <Text style={s.meta}>
+          Ícone: the Android robot is reproduced or modified from work created and shared by Google and used according to terms
+          described in the Creative Commons 3.0 Attribution License (https://creativecommons.org/licenses/by/3.0/).
         </Text>
       </ScrollView>
     </SafeAreaView>

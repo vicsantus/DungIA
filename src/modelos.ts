@@ -1,33 +1,27 @@
-// Modelos do Gemini mostrados como opções na Config. Puro: sem React Native, testável no check.
+// Modelos do Gemini que aparecem na Config. Puro: sem React Native, testável no check.
+// Custo de cada um: README, "Custos e privacidade".
 
-export const MODELO_PADRAO = 'gemini-3.8-flash';
+// O Google tira o 3.1 Flash-Lite do ar a partir de 07/05/2027 (aistudio.google.com/docs/deprecations).
+const FIM_31 = new Date(2027, 4, 7).getTime();
 
-export type Modelo = { id: string; nome: string };
+type Opcao = { id: string; nome: string; dica: string; ate?: number };
 
-type RespostaModelos = { models?: { name: string; displayName?: string; supportedGenerationMethods?: string[] }[] };
+// Em ordem de preço; o primeiro ainda no ar é o padrão.
+const OPCOES: Opcao[] = [
+  { id: 'gemini-3.1-flash-lite', nome: 'Gemini 3.1 Flash-Lite', dica: 'Mais barato. Sai do ar em 07/05/2027.', ate: FIM_31 },
+  { id: 'gemini-3.5-flash-lite', nome: 'Gemini 3.5 Flash-Lite', dica: 'Barato.' },
+  { id: 'gemini-3.8-flash', nome: 'Gemini 3.8 Flash', dica: 'Narra melhor, mas custa bem mais.' },
+];
 
-// ponytail: filtro por nome; se o Google lançar outro tipo de modelo não-texto, adicionar à regex.
-const NAO_TEXTO = /embedding|tts|image|live|audio|robotics|computer/;
+export const opcoesModelo = (agora = Date.now()) => OPCOES.filter((o) => !o.ate || agora < o.ate);
+export const modeloPadrao = (agora = Date.now()) => opcoesModelo(agora)[0].id;
 
-export function filtrarModelos(j: RespostaModelos): Modelo[] {
-  return (j.models ?? [])
-    .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
-    .map((m) => {
-      const id = m.name.replace(/^models\//, '');
-      return { id, nome: m.displayName || id };
-    })
-    .filter((m) => m.id.startsWith('gemini') && !NAO_TEXTO.test(m.id))
-    .sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
+// Vale o que a pessoa escolheu (ou digitou); se o escolhido saiu do ar pela data, volta ao padrão.
+export const modeloValido = (salvo: string | null | undefined, agora = Date.now()) =>
+  !salvo || OPCOES.some((o) => o.id === salvo && o.ate && agora >= o.ate) ? modeloPadrao(agora) : salvo;
+
+export function dicaModelo(id: string, agora = Date.now()) {
+  const o = OPCOES.find((x) => x.id === id);
+  if (!o) return 'Modelo digitado por você.';
+  return id === modeloPadrao(agora) ? `Padrão. ${o.dica}` : o.dica;
 }
-
-export function escolherModelo(ids: string[], atual?: string | null) {
-  if (atual && ids.includes(atual)) return atual;
-  if (ids.includes(MODELO_PADRAO)) return MODELO_PADRAO;
-  return ids.find((i) => i.includes('flash') && !/lite|preview/.test(i)) ?? ids[0];
-}
-
-export const dicaModelo = (id: string) =>
-  id.includes('lite') ? 'Mais barato'
-  : id.includes('flash') ? 'Rápido (recomendado)'
-  : id.includes('pro') ? 'Mais inteligente, mais lento e caro'
-  : '';

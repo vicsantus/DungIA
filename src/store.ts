@@ -1,12 +1,13 @@
-// Dados no aparelho (AsyncStorage; a chave do Gemini no SecureStore). Com login Google,
+// Dados no aparelho (AsyncStorage; as chaves do Gemini e do Jev no SecureStore). Com login Google,
 // cada escrita também vai para a nuvem e `sincronizar` junta aparelho e nuvem.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
+import { type FichaAntiga, migrarFicha } from './dados';
 import type { Historia } from './historias';
 import type { DadosCampanha, Msg } from './mestre';
-import { MODELO_PADRAO } from './modelos';
+import { modeloValido } from './modelos';
 import { apagarRemoto, puxarTudo, subir, usuario } from './conta';
 import { type Item, planejarSync } from './sincronia';
 
@@ -16,20 +17,24 @@ const C = 'campanha:';
 const H = 'historia:';
 const PERFIL = 'perfil';
 
-// ponytail: na web (só para testar no navegador) não há SecureStore; a chave cai no localStorage.
+// ponytail: na web (só para testar no navegador) não há SecureStore; as chaves caem no localStorage.
 const web = Platform.OS === 'web';
-export const lerChave = () => (web ? AsyncStorage.getItem('gemini_key') : SecureStore.getItemAsync('gemini_key'));
-const gravarChave = (v: string) =>
-  web ? (v ? AsyncStorage.setItem('gemini_key', v) : AsyncStorage.removeItem('gemini_key'))
-  : v ? SecureStore.setItemAsync('gemini_key', v) : SecureStore.deleteItemAsync('gemini_key');
+const lerSegredo = (k: string) => (web ? AsyncStorage.getItem(k) : SecureStore.getItemAsync(k));
+const gravarSegredo = (k: string, v: string) =>
+  web ? (v ? AsyncStorage.setItem(k, v) : AsyncStorage.removeItem(k))
+  : v ? SecureStore.setItemAsync(k, v) : SecureStore.deleteItemAsync(k);
+export const lerChave = () => lerSegredo('gemini_key');
+const gravarChave = (v: string) => gravarSegredo('gemini_key', v);
+export const lerChaveJev = () => lerSegredo('jev_key');
 
-export const lerModelo = async () => (await AsyncStorage.getItem('modelo')) || MODELO_PADRAO;
+export const lerModelo = async () => modeloValido(await AsyncStorage.getItem('modelo'));
 
 async function perfilLocal(): Promise<Item | null> {
-  const [chave, modelo, t] = await Promise.all([lerChave(), AsyncStorage.getItem('modelo'), AsyncStorage.getItem('perfilAtualizado')]);
-  if (!chave && !modelo) return null;
+  const [chave, modelo, jev, t] = await Promise.all([
+    lerChave(), AsyncStorage.getItem('modelo'), lerChaveJev(), AsyncStorage.getItem('perfilAtualizado')]);
+  if (!chave && !modelo && !jev) return null;
   // Sem data (salvo antes da conta existir) conta como novo, para nunca ser apagado por engano.
-  return { chave: PERFIL, valor: { gemini_key: chave, modelo }, atualizado: Number(t) || Date.now() };
+  return { chave: PERFIL, valor: { gemini_key: chave, modelo, jev_key: jev }, atualizado: Number(t) || Date.now() };
 }
 
 async function perfilMudou() {
@@ -39,6 +44,7 @@ async function perfilMudou() {
 }
 
 export const salvarChave = async (v: string) => { await gravarChave(v); await perfilMudou(); };
+export const salvarChaveJev = async (v: string) => { await gravarSegredo('jev_key', v); await perfilMudou(); };
 export const salvarModelo = async (v: string) => { await AsyncStorage.setItem('modelo', v); await perfilMudou(); };
 
 async function listar<T>(prefixo: string): Promise<T[]> {
@@ -47,11 +53,13 @@ async function listar<T>(prefixo: string): Promise<T[]> {
   return pares.flatMap(([, v]) => (v ? [JSON.parse(v) as T] : []));
 }
 
+// Campanhas salvas antes do XP e do inventário por peso são atualizadas ao ler.
+const migrar = (c: Campanha) => ({ ...c, ficha: migrarFicha(c.ficha as FichaAntiga) });
 export const listarCampanhas = async () =>
-  (await listar<Campanha>(C)).sort((a, b) => b.atualizada - a.atualizada);
+  (await listar<Campanha>(C)).map(migrar).sort((a, b) => b.atualizada - a.atualizada);
 export const lerCampanha = async (id: string) => {
   const v = await AsyncStorage.getItem(C + id);
-  return v ? (JSON.parse(v) as Campanha) : null;
+  return v ? migrar(JSON.parse(v) as Campanha) : null;
 };
 export async function salvarCampanha(c: Campanha) {
   const v = { ...c, atualizada: Date.now() };
@@ -92,8 +100,9 @@ export async function sincronizar() {
 
   for (const i of plano.baixar) {
     if (i.chave === PERFIL) {
-      const p = i.valor as { gemini_key?: string | null; modelo?: string | null };
+      const p = i.valor as { gemini_key?: string | null; modelo?: string | null; jev_key?: string | null };
       await gravarChave(p.gemini_key ?? '');
+      await gravarSegredo('jev_key', p.jev_key ?? '');
       if (p.modelo) await AsyncStorage.setItem('modelo', p.modelo);
       await AsyncStorage.setItem('perfilAtualizado', String(i.atualizado));
     } else await AsyncStorage.setItem(i.chave, JSON.stringify(i.valor));
@@ -106,6 +115,7 @@ export async function sincronizar() {
 // Ao sair da conta: tira do aparelho tudo o que é do usuário (continua salvo na nuvem).
 export async function limparLocal() {
   await gravarChave('');
+  await gravarSegredo('jev_key', '');
   const chaves = (await AsyncStorage.getAllKeys()).filter(
     (k) => k.startsWith(C) || k.startsWith(H) || ['modelo', 'perfilAtualizado', 'ultimaSync'].includes(k));
   await AsyncStorage.multiRemove(chaves);

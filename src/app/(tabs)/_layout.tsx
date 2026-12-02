@@ -17,6 +17,10 @@ export default function Abas() {
         <NativeTabs.Trigger.Label>Criar</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="wand.and.stars" md="auto_fix_high" />
       </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="manual">
+        <NativeTabs.Trigger.Label>Manual</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="questionmark.circle" md="help" />
+      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="config">
         <NativeTabs.Trigger.Label>Config</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="gearshape" md="settings" />

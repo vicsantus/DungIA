@@ -6,7 +6,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Historia } from '@/historias';
 import { criarHistoria } from '@/mestre';
 import {
-  type Cenario, CENARIOS, type Classe, type Especie, ESPECIES, NOME_PILAR, NOMES_CLASSES, type Pilar, PILARES, type Tom, TONS,
+  type Cenario, CENARIOS, type Classe, DESCRICAO_CENARIO, DESCRICAO_CLASSE, DESCRICAO_ESPECIE, DESCRICAO_PILAR, type Especie, ESPECIES,
+  NOME_PILAR, NOMES_CLASSES, type Pilar, PILARES, type Tom, TONS,
 } from '@/regras';
 import { salvarCustom } from '@/store';
 import { Botao, C, Escolha, HistoriaDetalhe, s } from '@/ui';
@@ -68,11 +69,11 @@ export default function Criar() {
           <>
             <Text style={s.titulo}>Crie sua história</Text>
             <Text style={s.meta}>O Mestre monta a aventura com você, sempre dentro do Guia. Deixe em branco o que quiser que a IA escolha.</Text>
-            <Escolha titulo="Cenário" opcoes={CENARIOS} valor={cenario} onChange={setCenario} />
+            <Escolha titulo="Cenário" opcoes={CENARIOS} valor={cenario} onChange={setCenario} info={(c) => DESCRICAO_CENARIO[c]} />
             <Escolha titulo="Tom" opcoes={TONS} valor={tom} onChange={setTom} />
-            <Escolha titulo="Estilo de jogo" opcoes={PILARES} valor={pilar} onChange={setPilar} rotulo={(p) => NOME_PILAR[p]} />
-            <Escolha titulo="Espécie" opcoes={ESPECIES} valor={especie} onChange={setEspecie} />
-            <Escolha titulo="Classe" opcoes={NOMES_CLASSES} valor={classe} onChange={setClasse} />
+            <Escolha titulo="Estilo de jogo" opcoes={PILARES} valor={pilar} onChange={setPilar} rotulo={(p) => NOME_PILAR[p]} info={(p) => DESCRICAO_PILAR[p]} />
+            <Escolha titulo="Espécie" opcoes={ESPECIES} valor={especie} onChange={setEspecie} info={(e) => DESCRICAO_ESPECIE[e]} />
+            <Escolha titulo="Classe" opcoes={NOMES_CLASSES} valor={classe} onChange={setClasse} info={(c) => DESCRICAO_CLASSE[c]} />
             <Escolha titulo="Nível inicial" opcoes={NIVEIS} valor={nivel} onChange={setNivel} />
             <Text style={s.rotulo}>Sua ideia</Text>
             <TextInput

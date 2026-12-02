@@ -1,5 +1,6 @@
+import { criarItens, itemGanho, perderItem } from './itens';
 import type { RespostaMestre } from './mestre';
-import { type Atributo, CLASSES, type Classe, type Ficha, PERICIAS, proficiencia } from './regras';
+import { type Atributo, CLASSES, type Classe, type Ficha, type Item, PERICIAS, type Progressao, proficiencia, xpMinimo } from './regras';
 
 export type Rnd = () => number;
 export type Vantagem = 'normal' | 'vantagem' | 'desvantagem';
@@ -84,15 +85,36 @@ export function resolverRolagem(f: Ficha, r: Rolagem, rnd: Rnd = Math.random) {
   return texto;
 }
 
-// Aplica na ficha o que o Mestre decidiu (PV, itens, marco de nível).
-export function aplicarResposta(f: Ficha, r: Pick<RespostaMestre, 'pv_delta' | 'itens_ganhos' | 'itens_perdidos' | 'marco'>): Ficha {
+// Fichas salvas antes do XP e do inventário por peso: XP = mínimo do nível; equipamento (texto) vira itens.
+export type FichaAntiga = Omit<Ficha, 'xp' | 'itens'> & { xp?: number; itens?: Item[]; equipamento?: string[] };
+export function migrarFicha(f: FichaAntiga): Ficha {
+  const { equipamento, ...resto } = f;
+  return { ...resto, xp: f.xp ?? xpMinimo(f.nivel), itens: f.itens ?? criarItens(equipamento ?? []) };
+}
+
+// Aplica na ficha o que o Mestre decidiu (PV, itens, XP ou marco de nível).
+export function aplicarResposta(
+  f: Ficha,
+  r: Pick<RespostaMestre, 'pv_delta' | 'itens_ganhos' | 'itens_perdidos' | 'marco' | 'xp_ganho'>,
+  progressao: Progressao = 'xp',
+): Ficha {
   let n = { ...f };
   if (r.pv_delta) n.pv = Math.max(0, Math.min(n.pvMax, n.pv + r.pv_delta));
-  if (r.itens_ganhos?.length) n.equipamento = [...n.equipamento, ...r.itens_ganhos];
-  if (r.itens_perdidos?.length) n.equipamento = n.equipamento.filter((i) => !r.itens_perdidos!.includes(i));
-  if (r.marco && n.nivel < 20) {
-    const pvMax = pvMaximo(n.classe, n.nivel + 1, n.atributos.CON);
-    n = { ...n, nivel: n.nivel + 1, pv: n.pv + pvMax - n.pvMax, pvMax };
+  if (r.itens_ganhos?.length) n.itens = [...n.itens, ...r.itens_ganhos.map((g) => itemGanho(g))];
+  for (const p of r.itens_perdidos ?? []) n.itens = perderItem(n.itens, p);
+
+  const subirPara = (nivel: number) => {
+    const pvMax = pvMaximo(n.classe, nivel, n.atributos.CON);
+    n = { ...n, nivel, pv: n.pv + pvMax - n.pvMax, pvMax };
+  };
+  if (progressao === 'xp') {
+    if (r.xp_ganho && r.xp_ganho > 0) n.xp += Math.round(r.xp_ganho);
+    let alvo = n.nivel;
+    while (alvo < 20 && n.xp >= xpMinimo(alvo + 1)) alvo++;
+    if (alvo > n.nivel) subirPara(alvo);
+  } else if (r.marco && n.nivel < 20) {
+    subirPara(n.nivel + 1);
+    n.xp = Math.max(n.xp, xpMinimo(n.nivel));
   }
   return n;
 }

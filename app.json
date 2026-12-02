@@ -1,14 +1,14 @@
 {
   "expo": {
     "name": "Dungia",
-    "slug": "Dungia",
+    "slug": "dungia",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "dungia",
     "userInterfaceStyle": "dark",
     "ios": {
-      "icon": "./assets/expo.icon",
+      "icon": "./assets/images/icon.png",
       "bundleIdentifier": "com.dungia.app"
     },
     "android": {
@@ -56,7 +56,11 @@
       }
     },
     "updates": {
-      "url": "https://u.expo.dev/2f0d1987-4556-4698-a155-7ef623ec66fc"
+      "url": "https://u.expo.dev/0a4a874b-8ec6-4011-a075-6c9ca8a4cba9"
+    },
+    "owner": "devvictorsantos",
+    "runtimeVersion": {
+      "policy": "appVersion"
     }
   }
 }

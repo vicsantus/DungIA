@@ -4,7 +4,9 @@ import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { type Faixa, FAIXAS, type Filtro, filtrar, HISTORIAS, type Historia } from '@/historias';
-import { CENARIOS, ESPECIES, NOME_PILAR, NOMES_CLASSES, PILARES, TONS } from '@/regras';
+import {
+  CENARIOS, DESCRICAO_CENARIO, DESCRICAO_CLASSE, DESCRICAO_ESPECIE, DESCRICAO_PILAR, ESPECIES, NOME_PILAR, NOMES_CLASSES, PILARES, TONS,
+} from '@/regras';
 import { listarCustom } from '@/store';
 import { C, Chip, Escolha, Pilares, s } from '@/ui';
 
@@ -36,12 +38,12 @@ export default function Explorar() {
               value={f.texto ?? ''}
               onChangeText={mudar('texto')}
             />
-            <Escolha titulo="Estilo de jogo" opcoes={PILARES} valor={f.pilar} onChange={mudar('pilar')} rotulo={(p) => NOME_PILAR[p]} />
-            <Escolha titulo="Classe" opcoes={NOMES_CLASSES} valor={f.classe} onChange={mudar('classe')} />
+            <Escolha titulo="Estilo de jogo" opcoes={PILARES} valor={f.pilar} onChange={mudar('pilar')} rotulo={(p) => NOME_PILAR[p]} info={(p) => DESCRICAO_PILAR[p]} />
+            <Escolha titulo="Classe" opcoes={NOMES_CLASSES} valor={f.classe} onChange={mudar('classe')} info={(c) => DESCRICAO_CLASSE[c]} />
             {mais ? (
               <>
-                <Escolha titulo="Espécie" opcoes={ESPECIES} valor={f.especie} onChange={mudar('especie')} />
-                <Escolha titulo="Cenário" opcoes={CENARIOS} valor={f.cenario} onChange={mudar('cenario')} />
+                <Escolha titulo="Espécie" opcoes={ESPECIES} valor={f.especie} onChange={mudar('especie')} info={(e) => DESCRICAO_ESPECIE[e]} />
+                <Escolha titulo="Cenário" opcoes={CENARIOS} valor={f.cenario} onChange={mudar('cenario')} info={(c) => DESCRICAO_CENARIO[c]} />
                 <Escolha titulo="Tom" opcoes={TONS} valor={f.tom} onChange={mudar('tom')} />
                 <Escolha titulo="Nível" opcoes={Object.keys(FAIXAS) as Faixa[]} valor={f.faixa} onChange={mudar('faixa')} rotulo={(k) => FAIXAS[k][0]} />
               </>

@@ -3,12 +3,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { aplicarResposta, mod, pvMaximo, resolverRolagem, rolar4d6, rolarExpressao, sugerirAtributos } from '../src/dados';
+import { readdirSync } from 'node:fs';
+
+import { aplicarResposta, migrarFicha, mod, pvMaximo, resolverRolagem, rolar4d6, rolarExpressao, sugerirAtributos } from '../src/dados';
 import { GUIA } from '../src/guia';
 import { filtrar, HISTORIAS } from '../src/historias';
-import { escolherModelo, filtrarModelos, MODELO_PADRAO } from '../src/modelos';
+import { cabe, catalogar, criarItens, largar, mover, perderItem, recipientes } from '../src/itens';
+import { filtrarTrechos, secoesDoGuia } from '../src/jev';
+import { topico } from '../src/manual';
+import { dicaModelo, modeloPadrao, modeloValido, opcoesModelo } from '../src/modelos';
 import { chaveDoSave, nomeSave, planejarSync } from '../src/sincronia';
-import { ARRANJO_PADRAO, ATRIBUTOS, CENARIOS, ESPECIES, type Ficha, NOMES_CLASSES, PERICIAS, PILARES, TONS } from '../src/regras';
+import {
+  ARRANJO_PADRAO, ATRIBUTOS, CENARIOS, DESCRICAO_PERICIA, ESPECIES, type Ficha, NOMES_CLASSES, PERICIAS, PILARES, TONS,
+} from '../src/regras';
+
+let nId = 0;
+const novoId = () => `i${nId++}`;
 
 // Gerador previsível: devolve os valores dados (0..1) em sequência.
 const seq = (...v: number[]) => { let i = 0; return () => v[i++ % v.length]; };
@@ -75,7 +85,7 @@ assert.equal(pvMaximo('Mago', 3, 10), 6 + 2 * 4);
 const ficha: Ficha = {
   nome: 'Teste', especie: 'Humano', classe: 'Ladino', antecedente: 'Criminoso', nivel: 1,
   atributos: { FOR: 8, DES: 16, CON: 14, INT: 12, SAB: 10, CAR: 13 }, pvMax: 10, pv: 10, ca: 14,
-  pericias: ['Furtividade'], equipamento: ['Adaga'], magias: [],
+  pericias: ['Furtividade'], itens: criarItens(['Adaga'], novoId), magias: [], xp: 0,
 };
 // Furtividade: DES +3, proficiente +2, d20 = 10 → 15 contra CD 15: sucesso.
 assert.match(resolverRolagem(ficha, { tipo: 'teste', pericia: 'Furtividade', cd: 15, motivo: 'x' }, seq(face(10, 20))), /= 15 contra CD 15: SUCESSO/);
@@ -88,31 +98,81 @@ assert.match(resolverRolagem(ficha, { tipo: 'salvaguarda', atributo: 'DES', vant
 assert.match(resolverRolagem(ficha, { tipo: 'dano', dados: '1d6+3', motivo: 'x' }, seq(face(4, 6))), /= 7$/);
 
 // --- Ficha após resposta do Mestre ---
-const f2 = aplicarResposta(ficha, { pv_delta: -15, itens_ganhos: ['Corda'], itens_perdidos: ['Adaga'] });
+const f2 = aplicarResposta(ficha, { pv_delta: -15, itens_ganhos: [{ nome: 'Corda de cânhamo', kg: 2.5 }], itens_perdidos: ['adaga'] });
 assert.equal(f2.pv, 0, 'PV não fica negativo');
-assert.deepEqual(f2.equipamento, ['Corda']);
-const f3 = aplicarResposta(ficha, { marco: true });
+assert.deepEqual(f2.itens.map((i) => [i.nome, i.local]), [['Mochila', 'corpo'], ['Corda de cânhamo', 'corpo']], 'ganho vai pro corpo; perda ignora maiúsculas');
+// Marcos: sobe com marco, ignora XP. XP: ignora marco, sobe pelo XP (vários níveis de uma vez, teto 20).
+const f3 = aplicarResposta(ficha, { marco: true, xp_ganho: 5000 }, 'marco');
 assert.equal(f3.nivel, 2);
 assert.equal(f3.pvMax, pvMaximo('Ladino', 2, 14));
 assert.equal(f3.pv, f3.pvMax);
+assert.equal(f3.xp, 300, 'marco leva o XP ao mínimo do nível');
+assert.equal(aplicarResposta(ficha, { marco: true }).nivel, 1, 'no modo XP o marco não sobe');
+const f4 = aplicarResposta({ ...ficha, xp: 290 }, { xp_ganho: 20 });
+assert.deepEqual([f4.nivel, f4.xp, f4.pvMax], [2, 310, pvMaximo('Ladino', 2, 14)]);
+assert.equal(aplicarResposta(ficha, { xp_ganho: 3000 }).nivel, 4, '3000 XP: nível 4');
+assert.equal(aplicarResposta({ ...ficha, nivel: 20, xp: 355000 }, { xp_ganho: 99999 }).nivel, 20);
 
-// --- Lista de modelos ---
-const modelos = filtrarModelos({
-  models: [
-    { name: 'models/gemini-3.5-flash', displayName: 'Gemini 3.5 Flash', supportedGenerationMethods: ['generateContent'] },
-    { name: 'models/gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', supportedGenerationMethods: ['generateContent', 'countTokens'] },
-    { name: 'models/gemini-3.10-pro', supportedGenerationMethods: ['generateContent'] },
-    { name: 'models/gemini-embedding-2', supportedGenerationMethods: ['embedContent'] },
-    { name: 'models/gemini-3.8-flash-tts', supportedGenerationMethods: ['generateContent'] },
-    { name: 'models/imagen-5', supportedGenerationMethods: ['predict'] },
-  ],
+// --- Inventário por peso ---
+assert.deepEqual(catalogar('2 machadinhas'), { nome: 'Machadinhas', qtd: 2, kg: 1, tipo: 'arma', capacidade: undefined });
+assert.equal(catalogar('Machado grande').kg, 3.5);
+assert.equal(catalogar('Mochila').capacidade, 15);
+assert.equal(catalogar('Saco de dormir').capacidade, undefined, 'saco de dormir não é recipiente');
+assert.equal(catalogar('Coisa estranha').kg, 0.5, 'desconhecido pesa 0,5 kg');
+const antiga = migrarFicha({
+  ...ficha, nivel: 3, xp: undefined, itens: undefined,
+  equipamento: ['Machado grande', '2 machadinhas', 'Armadura de peles', 'Corda', 'Barril de cerveja (vazio)'],
 });
-assert.deepEqual(modelos.map((m) => m.id), ['gemini-3.10-pro', 'gemini-3.8-flash', 'gemini-3.5-flash'], 'filtra não-texto e ordena do mais novo (numérico)');
-assert.equal(modelos[0].nome, 'gemini-3.10-pro', 'sem displayName usa o id');
-const ids = modelos.map((m) => m.id);
-assert.equal(escolherModelo(ids, 'gemini-3.5-flash'), 'gemini-3.5-flash', 'mantém o escolhido se existe');
-assert.equal(escolherModelo(ids, 'digitado-errado'), MODELO_PADRAO, 'troca inválido pelo padrão');
-assert.equal(escolherModelo(['gemini-9-pro', 'gemini-9-flash-lite', 'gemini-9-flash'], null), 'gemini-9-flash', 'sem padrão: flash comum');
+assert.equal(antiga.xp, 900, 'ficha antiga: XP mínimo do nível');
+const mochila = recipientes(antiga.itens)[0];
+assert.equal(mochila.nome, 'Mochila', 'sem recipiente ganha mochila');
+const onde = Object.fromEntries(antiga.itens.map((i) => [i.nome, i.local === 'corpo' ? 'corpo' : 'mochila']));
+assert.deepEqual(onde, { 'Machado grande': 'corpo', 'Machadinhas': 'corpo', 'Armadura de peles': 'corpo', 'Corda': 'mochila', 'Barril de cerveja (vazio)': 'corpo', 'Mochila': 'corpo' });
+const barril = antiga.itens.find((i) => i.nome.startsWith('Barril'))!;
+assert.equal(cabe(antiga.itens, barril, mochila.id), false, '35 kg não cabe em 15 kg');
+const machado = antiga.itens.find((i) => i.nome === 'Machado grande')!;
+const guardado = mover(antiga.itens, machado.id, mochila.id);
+assert.equal(guardado.find((i) => i.id === machado.id)!.local, mochila.id);
+assert.equal(cabe(guardado, mochila, mochila.id), false, 'recipiente não entra em si mesmo');
+const solto = largar(guardado, mochila.id);
+assert.deepEqual(solto.largados.map((i) => i.nome).sort(), ['Corda', 'Machado grande', 'Mochila'], 'largar mochila leva o conteúdo');
+assert.equal(perderItem(antiga.itens, 'machadinha').find((i) => i.nome === 'Machadinhas')!.qtd, 1, 'perder um de dois');
+assert.equal(migrarFicha(antiga).itens, antiga.itens, 'migrar de novo não mexe');
+
+// --- Jev: seções do guia ---
+const secoes = secoesDoGuia(GUIA);
+assert.equal(secoes.map((x) => x.texto).join('\n'), GUIA, 'as seções remontam o guia sem perder texto');
+assert.ok(secoes.length >= 30);
+assert.match(secoes[1].titulo, /TL;DR/);
+assert.deepEqual(filtrarTrechos(secoes, secoes.map(() => 0)).map((x) => x.titulo), [secoes[0].titulo, secoes[1].titulo], 'sempre abertura e TL;DR');
+const meio = secoes.map((_, i) => (i === 20 ? 0.9 : 0.1));
+assert.deepEqual(filtrarTrechos(secoes, meio).map((x) => x.titulo), [secoes[0].titulo, secoes[1].titulo, secoes[20].titulo], 'mantém a ordem do guia');
+
+// --- Manual: todo "ⓘ" aponta para um tópico; toda escolha tem explicação ---
+const fontes = ['src/ui.tsx', ...readdirSync(new URL('../src/app', import.meta.url), { recursive: true, encoding: 'utf8' }).map((f) => `src/app/${f}`)]
+  .filter((f) => f.endsWith('.tsx'))
+  .map((f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));
+for (const [, t] of fontes.join('\n').matchAll(/<Ajuda t="([^"]+)"/g)) assert.ok(topico(t), `tópico do manual inexistente: ${t}`);
+for (const e of ESPECIES) assert.ok(topico(`especie-${e}`), e);
+for (const c of NOMES_CLASSES) assert.ok(topico(`classe-${c}`), c);
+for (const c of CENARIOS) assert.ok(topico(`cenario-${c}`), c);
+for (const p of PILARES) assert.ok(topico(`pilar-${p}`), p);
+for (const p of Object.keys(PERICIAS)) assert.ok(DESCRICAO_PERICIA[p] && topico(`pericia-${p}`), p);
+
+// --- Modelos ---
+const hoje = new Date(2026, 11, 2).getTime();
+const saiu31 = new Date(2027, 4, 7).getTime();
+assert.deepEqual(opcoesModelo(hoje).map((m) => m.id), ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.8-flash']);
+assert.deepEqual(opcoesModelo(saiu31 - 1).map((m) => m.id)[0], 'gemini-3.1-flash-lite', '3.1 aparece até 06/05/2027');
+assert.deepEqual(opcoesModelo(saiu31).map((m) => m.id), ['gemini-3.5-flash-lite', 'gemini-3.8-flash'], '3.1 some em 07/05/2027');
+assert.equal(modeloPadrao(hoje), 'gemini-3.1-flash-lite');
+assert.equal(modeloPadrao(saiu31), 'gemini-3.5-flash-lite', 'sem o 3.1, o padrão vira o 3.5');
+assert.equal(modeloValido(null, hoje), 'gemini-3.1-flash-lite', 'sem escolha: padrão');
+assert.equal(modeloValido('gemini-3.8-flash', saiu31), 'gemini-3.8-flash', 'mantém o escolhido');
+assert.equal(modeloValido('gemini-2.5-flash-lite', hoje), 'gemini-2.5-flash-lite', 'mantém o digitado');
+assert.equal(modeloValido('gemini-3.1-flash-lite', saiu31), 'gemini-3.5-flash-lite', '3.1 salvo vira o padrão quando sai do ar');
+assert.ok(dicaModelo('gemini-3.1-flash-lite', hoje).startsWith('Padrão'));
+assert.ok(dicaModelo('gemini-3.5-flash-lite', saiu31).startsWith('Padrão'));
 
 // --- Sincronia ---
 const it = (chave: string, atualizado: number) => ({ chave, valor: chave, atualizado });
