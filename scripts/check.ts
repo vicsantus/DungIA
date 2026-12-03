@@ -12,7 +12,7 @@ import {
 import { GUIA } from '../src/guia';
 import { filtrar, HISTORIAS } from '../src/historias';
 import { cabe, catalogar, criarItens, largar, mover, perderItem, recipientes } from '../src/itens';
-import { filtrarTrechos, secoesDoGuia } from '../src/jev';
+import { filtrarTrechos, LIMIAR_VIOLACAO, motivos, secoesDoGuia } from '../src/jev';
 import { topico } from '../src/manual';
 import { dicaModelo, modeloPadrao, modeloValido, opcoesModelo } from '../src/modelos';
 import { chaveDoSave, nomeSave, planejarSync } from '../src/sincronia';
@@ -161,6 +161,13 @@ assert.deepEqual(rolarDoMestre(caiu, [orc], seq(face(15, 20), face(1, 12))).fich
 assert.deepEqual(rolarDoMestre(caiu, [orc], seq(face(20, 20), face(1, 12))).ficha.morte, { sucessos: 0, falhas: 2 }, 'crítico caído: 2 falhas');
 assert.equal(rolarDoMestre(ficha, [{ motivo: 'Queda', dados: '20d1', no_jogador: 'dano' }]).ficha.morto, true, 'dano massivo mata');
 assert.equal(rolarDoMestre(ficha, [orc, orc], seq(face(15, 20), face(4, 12))).ficha.pv, 0, 'duas rolagens somam');
+
+// --- Jev: cada conferência acima do limiar vira um motivo de recusa ---
+assert.deepEqual(motivos({ viola: { noul: 0.1 }, antecipa: { noul: 0.1 }, inventa: { noul: 0.1 }, item: { noul: 0.1 }, jogador: { noul: 0.1 } }), []);
+const recusa = motivos({ viola: { noul: 0.1 }, antecipa: { noul: LIMIAR_VIOLACAO }, inventa: { noul: 0.1 }, item: { noul: 0.9 }, jogador: { noul: 0.1 } });
+assert.equal(recusa.length, 2);
+assert.match(recusa.join(' '), /antes do dado.*itens_ganhos/);
+assert.equal(motivos({}).length, 5, 'sem resposta do Jev: recusa (refaz com o guia inteiro)');
 
 // --- Aumento de atributo (níveis 4, 8, 12, 16; Guerreiro 6 e 14; Ladino 10) ---
 assert.deepEqual([aumentosAte('Guerreiro', 6), aumentosAte('Ladino', 10), aumentosAte('Mago', 3)], [2, 3, 0]);

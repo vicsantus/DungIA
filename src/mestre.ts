@@ -3,7 +3,7 @@
 import type { Rolagem, RolagemMestre } from './dados';
 import { GUIA } from './guia';
 import type { Historia } from './historias';
-import { escolherTrechos, secoesDoGuia, violaGuia } from './jev';
+import { escolherTrechos, motivosDeRecusa, secoesDoGuia } from './jev';
 import { ATRIBUTOS, CENARIOS, type Ficha, NOMES_CLASSES, ESPECIES, PERICIAS, type Progressao, TONS, xpProximo } from './regras';
 import { lerChave, lerChaveJev, lerModelo } from './store';
 
@@ -166,6 +166,12 @@ const SCHEMA_RESPOSTA = {
   required: ['narracao', 'sugestoes'],
 };
 
+// Só o campo da progressão escolhida: no modo XP a IA nem consegue mandar "marco", e vice-versa.
+export function schemaResposta(progressao: Progressao) {
+  const { [progressao === 'xp' ? 'marco' : 'xp_ganho']: _fora, ...properties } = SCHEMA_RESPOSTA.properties;
+  return { ...SCHEMA_RESPOSTA, properties };
+}
+
 const SCHEMA_HISTORIA = {
   type: 'object',
   properties: {
@@ -301,6 +307,7 @@ ${sessaoZero}`;
   }
 
   const jev = await lerChaveJev();
+  let recusa: string[] = [];
   if (jev) {
     const cena = {
       aventura: { titulo: aventura.titulo, sinopse: aventura.sinopse, cenario: aventura.cenario, local: aventura.local },
@@ -313,15 +320,20 @@ ${sessaoZero}`;
       const trechos = await escolherTrechos(jev, SECOES, cena);
       aoMudar?.('mestre');
       const sistema = `${constituicaoMestre(TRECHOS)}\n\n# GUIA (trechos escolhidos para esta cena; o GUIA inteiro continua valendo)\n\n${trechos.map((t) => t.texto).join('\n')}\n\n${resto}`;
-      const r = await gemini<RespostaMestre>(sistema, contents, SCHEMA_RESPOSTA);
+      const r = await gemini<RespostaMestre>(sistema, contents, schemaResposta(progressao));
       aoMudar?.('conferindo');
-      if (!(await violaGuia(jev, GUIA, cena, r))) return r;
+      recusa = await motivosDeRecusa(jev, GUIA, cena, r);
+      if (!recusa.length) return r;
     } catch (e) {
       console.warn('jev: usando o guia inteiro', e);
     }
   }
   aoMudar?.('mestre');
-  return gemini<RespostaMestre>(`${PREFIXO_MESTRE}\n\n${resto}`, contents, SCHEMA_RESPOSTA);
+  // shortcut: a resposta refeita não volta ao Jev (dobraria custo e demora); conferir de novo se ela ainda fugir muito.
+  const aviso = recusa.length
+    ? `\n\n# SUA RESPOSTA ANTERIOR FOI RECUSADA\nRefaça a resposta seguindo o GUIA. Motivos:\n${recusa.map((m) => `- ${m}`).join('\n')}`
+    : '';
+  return gemini<RespostaMestre>(`${PREFIXO_MESTRE}\n\n${resto}${aviso}`, contents, schemaResposta(progressao));
 }
 
 const PREFIXO_CRIADOR = `${CONSTITUICAO_CRIADOR}\n\n# GUIA (texto integral, a regra de ouro)\n\n${GUIA}`;
