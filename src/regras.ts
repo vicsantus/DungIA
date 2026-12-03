@@ -97,6 +97,8 @@ export type Ficha = {
   itens: Item[];
   magias: string[];
   aumentos?: number; // aumentos de atributo ainda não usados
+  morte?: { sucessos: number; falhas: number; estavel?: boolean }; // só com 0 PV (SRD: salvaguardas contra a morte)
+  morto?: boolean;
 };
 
 // --- Textos para o jogador (Manual e dicas). SRD 5.2.1 e GUIA. ---

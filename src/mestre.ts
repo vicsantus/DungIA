@@ -1,6 +1,6 @@
 // O Mestre (Gemini). O GUIA vai inteiro em toda chamada, como regra de ouro. Com o Jev ligado, vão só os
 // trechos da cena, o Jev confere a resposta contra o GUIA inteiro e, se fugir (ou o Jev falhar), refaz com o GUIA inteiro.
-import type { Rolagem } from './dados';
+import type { Rolagem, RolagemMestre } from './dados';
 import { GUIA } from './guia';
 import type { Historia } from './historias';
 import { escolherTrechos, secoesDoGuia, violaGuia } from './jev';
@@ -10,6 +10,7 @@ import { lerChave, lerChaveJev, lerModelo } from './store';
 export type RespostaMestre = {
   narracao: string;
   rolagem?: Rolagem;
+  rolagens_mestre?: RolagemMestre[];
   pv_delta?: number;
   itens_ganhos?: (string | { nome: string; kg?: number })[];
   itens_perdidos?: string[];
@@ -21,7 +22,7 @@ export type RespostaMestre = {
 
 export type Msg =
   | { de: 'mestre'; resposta: RespostaMestre; subiu?: number }
-  | { de: 'jogador' | 'sistema'; texto: string; oculto?: boolean };
+  | { de: 'jogador' | 'sistema'; texto: string; oculto?: boolean; dano?: string }; // dano: ataque acertou, falta rolar
 
 const INTEGRAL = 'reproduzido na íntegra mais abaixo';
 const TRECHOS = 'do qual vêm mais abaixo os trechos que valem para esta cena (o GUIA inteiro continua valendo, mesmo o que não aparece)';
@@ -51,11 +52,16 @@ ${regraDeOuro(comoVem)}
 - Segredos e pistas (3.2 e 3.6): revele os segredos da aventura aos poucos, por qualquer caminho que o jogador tomar; para cada conclusão importante, plante pelo menos três pistas.
 - Frente (3.6): a ameaça avança seus presságios se o jogador não agir. O mundo é vivo. Use o dilema e o gancho pessoal do personagem.
 - O vilão pode ser cruel; o mestre, não (3.10).
+- PV a 0 (SRD 5.2.1): o personagem cai inconsciente e não age. O app pede ao jogador as salvaguardas contra a morte e manda o resultado em "[ROLAGEM] Salvaguarda contra a morte". Nunca peça essa rolagem em "rolagem".
+  - Dano no personagem caído: vai em "rolagens_mestre" como qualquer dano; o app conta a falha (2 no crítico).
+  - Cura ("pv_delta" positivo) o acorda.
+  - "morte.estavel" na ficha: continua inconsciente e desperta com 1 PV depois de 1d4 horas ("pv_delta": 1), se nada o ferir.
+  - "morto" na ficha (ou mensagem "[MORTE]"): narre a morte como o fim da aventura e marque "fim".
 - Recompensas (3.7): prefira itens com história a bônus genéricos.
 - Progressão (3.7), como a SESSÃO ZERO define. O app soma o XP e sobe o nível sozinho; a ficha mostra nível e XP.
   - XP: preencha "xp_ganho" quando o personagem derrotar ou superar monstros (o XP pelo ND do monstro, como no GUIA 3.4), concluir um objetivo da aventura ou vencer um desafio importante de exploração ou de interação social. Nunca marque "marco".
   - Marcos: marque "marco" ao concluir um capítulo importante (mais ou menos a cada 2 ou 3 cenas grandes); não preencha "xp_ganho".
-- Final (3.10): quando a aventura terminar, narre um epílogo, marque "fim" e peça ao jogador "estrelas e desejos": o que foi legal e o que ele quer ver.
+- Final (3.10): quando a aventura terminar, narre um epílogo e marque "fim". Depois do "fim" o jogador não pode mais escrever nada, então o epílogo fecha a história sem fazer perguntas.
 
 # SEGURANÇA (GUIA 2.5)
 - LINHAS do jogador: esses conteúdos nunca aparecem.
@@ -64,15 +70,23 @@ ${regraDeOuro(comoVem)}
 
 # DADOS E FORMATO
 - Responda SEMPRE no JSON pedido. "narracao" em texto puro (sem markdown), em português do Brasil.
-- Você NUNCA rola dados pelo jogador. Quando ele precisar rolar, preencha "rolagem" e pare a narração no momento da tensão, sem antecipar o resultado. Uma rolagem por resposta.
+- Você NUNCA rola dados, nem pelo jogador nem pelos monstros: quem rola é sempre o app. Quando o jogador precisar rolar, preencha "rolagem" e pare a narração no momento da tensão, sem antecipar o resultado. Uma rolagem por resposta.
+  - Errado: "Você examina o fragmento. Ele não emana mais magia." e pedir rolagem de Arcanismo. O resultado já foi contado.
+  - Certo: "Você aproxima o fragmento dos olhos; algo pulsa fraco, ou é só a luz da tocha?" e pedir rolagem de Arcanismo. O que ele descobre vem só na próxima resposta, depois do "[ROLAGEM]".
   - teste: "pericia" (da lista) ou "atributo", e "cd" (fácil 10, médio 15, difícil 20).
   - salvaguarda: "atributo" e "cd".
-  - ataque: "atributo" (FOR ou DES em armas; o atributo de conjuração em magias) e "cd" = CA do alvo.
-  - dano: "dados" com o dado da arma ou magia mais o modificador, ex. "1d8+3".
+  - ataque: "atributo" (FOR ou DES em armas; o atributo de conjuração em magias), "cd" = CA do alvo e "dano" = dado da arma ou magia mais o modificador, ex. "1d8+3". Se acertar, o app rola o dano na hora e manda junto: aplique ao alvo e narre. Nunca peça "dano" depois de um ataque.
+  - dano: "dados", só para efeitos que acertam sem rolagem de ataque (ex.: Mísseis Mágicos).
   - iniciativa: sem "cd".
 - Mensagens "[ROLAGEM] …" trazem o resultado real do dado. Respeite-o e narre a consequência.
-- Você rola em segredo pelos monstros e NPCs. Dano sofrido (negativo) ou cura (positivo) do personagem vai em "pv_delta".
-- "itens_ganhos" (com "kg" = o peso do livro, SRD 5.2.1, em quilos como no livro em português) e "itens_perdidos" (o nome como está na ficha) só quando o inventário mudar.
+- Rolagens de monstros, NPCs, armadilhas e efeitos vão em "rolagens_mestre": o app rola sozinho, mostra ao jogador e aplica nos PV. Exemplos:
+  - Orc ataca: {"motivo": "Orc ataca com o machado", "bonus": 5, "contra": <CA da ficha>, "dados": "1d12+3", "no_jogador": "dano"}.
+  - Poção de cura: {"motivo": "Poção de cura", "dados": "2d4+2", "no_jogador": "cura"}.
+  - Salvaguarda do monstro: {"motivo": "Goblin resiste ao Sono", "bonus": 2, "contra": <CD da magia>}. Iniciativa: {"motivo": "Iniciativa dos goblins", "dados": "1d20+2"}.
+  - Com "rolagens_mestre", narre só até o momento do golpe ou do efeito, sem dizer se acertou nem quanto doeu. As linhas "[ROLAGEM DO MESTRE]" trazem o resultado: conte a consequência na próxima resposta.
+- "pv_delta" só para valores fixos, sem dado (ex.: estável acorda com 1 PV). Todo dano ou cura com dado vai em "rolagens_mestre".
+- "itens_ganhos" (com "kg" = o peso do livro, SRD 5.2.1, em quilos como no livro em português): na MESMA resposta em que o personagem pega, recebe, compra, acha e guarda qualquer item que ainda não está na ficha, inclusive o objeto da missão (ex.: "guardo o fragmento na cintura"). Item que ele pegou e não está em "itens_ganhos" some do inventário.
+- "itens_perdidos" (o nome como está na ficha): quando ele perde, gasta ou entrega um item.
 - O jogador organiza o próprio inventário: "onde" diz se o item está equipado (no corpo) ou guardado num recipiente; respeite isso. Mensagens "[INVENTÁRIO] …" avisam que ele largou itens: eles ficaram para trás na cena.
 - "sugestoes": 2 ou 3 ações curtas (até 6 palavras) que o jogador poderia tentar; ele pode fazer qualquer outra coisa.
 - "[INÍCIO]": comece pelo início forte da aventura (GUIA 3.2), já em ação ou tensão.`;
@@ -101,9 +115,10 @@ const lista = { type: 'array', items: texto };
 
 const SCHEMA_RESPOSTA = {
   type: 'object',
+  // A ordem importa: o Gemini gera os campos nesta ordem, então decide o dado antes de narrar.
   properties: {
-    narracao: texto,
     rolagem: {
+      description: 'Preencha quando o resultado da ação do jogador for incerto e importar. Com rolagem, a narração para antes do resultado.',
       type: 'object',
       properties: {
         tipo: { type: 'string', enum: ['teste', 'ataque', 'salvaguarda', 'dano', 'iniciativa'] },
@@ -112,13 +127,34 @@ const SCHEMA_RESPOSTA = {
         cd: { type: 'integer' },
         dados: texto,
         vantagem: { type: 'string', enum: ['normal', 'vantagem', 'desvantagem'] },
+        dano: { type: 'string', description: 'Em "ataque": dado da arma ou magia mais o modificador, ex. "1d8+3". Se acertar, o app rola o dano.' },
         motivo: texto,
       },
       required: ['tipo', 'motivo'],
     },
+    rolagens_mestre: {
+      type: 'array',
+      description: 'Toda rolagem de monstro, NPC, armadilha ou efeito (ataque contra o personagem, dano, cura, salvaguarda, iniciativa). O app rola sozinho e aplica nos PV; a narração para antes do resultado.',
+      items: {
+        type: 'object',
+        properties: {
+          motivo: texto,
+          bonus: { type: 'integer' },
+          contra: { type: 'integer', description: 'CA ou CD: com ele o app rola d20 + bonus.' },
+          dados: { type: 'string', description: 'Dano, cura ou quantidade, ex. "1d12+3". Com "contra", só rola se o d20 passar.' },
+          no_jogador: { type: 'string', enum: ['dano', 'cura'] },
+        },
+        required: ['motivo'],
+      },
+    },
+    narracao: {
+      type: 'string',
+      description: 'Se houver rolagem ou rolagens_mestre: só a preparação até o momento da tensão. Nunca diga se deu certo, se acertou, quanto doeu nem o que o personagem descobre.',
+    },
     pv_delta: { type: 'integer' },
     itens_ganhos: {
       type: 'array',
+      description: 'Todo item que o personagem pegar, receber, comprar ou guardar nesta resposta e que ainda não está na ficha.',
       items: { type: 'object', properties: { nome: texto, kg: { type: 'number' } }, required: ['nome', 'kg'] },
     },
     itens_perdidos: lista,

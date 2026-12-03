@@ -5,7 +5,10 @@ import { readFileSync } from 'node:fs';
 
 import { readdirSync } from 'node:fs';
 
-import { aplicarAumento, aplicarResposta, migrarFicha, mod, pvMaximo, resolverRolagem, rolar4d6, rolarExpressao, sugerirAtributos } from '../src/dados';
+import {
+  aplicarAumento, aplicarResposta, migrarFicha, mod, pvMaximo, resolverRolagem, rolar4d6, rolarDoMestre, rolarExpressao, salvarDaMorte,
+  sugerirAtributos,
+} from '../src/dados';
 import { GUIA } from '../src/guia';
 import { filtrar, HISTORIAS } from '../src/historias';
 import { cabe, catalogar, criarItens, largar, mover, perderItem, recipientes } from '../src/itens';
@@ -88,14 +91,22 @@ const ficha: Ficha = {
   pericias: ['Furtividade'], itens: criarItens(['Adaga'], novoId), magias: [], xp: 0,
 };
 // Furtividade: DES +3, proficiente +2, d20 = 10 → 15 contra CD 15: sucesso.
-assert.match(resolverRolagem(ficha, { tipo: 'teste', pericia: 'Furtividade', cd: 15, motivo: 'x' }, seq(face(10, 20))), /= 15 contra CD 15: SUCESSO/);
+assert.match(resolverRolagem(ficha, { tipo: 'teste', pericia: 'Furtividade', cd: 15, motivo: 'x' }, seq(face(10, 20))).texto, /= 15 contra CD 15: SUCESSO/);
 // Atletismo sem proficiência: FOR -1, d20 = 10 → 9: falha.
-assert.match(resolverRolagem(ficha, { tipo: 'teste', pericia: 'Atletismo', cd: 10, motivo: 'x' }, seq(face(10, 20))), /= 9 contra CD 10: FALHA/);
+assert.match(resolverRolagem(ficha, { tipo: 'teste', pericia: 'Atletismo', cd: 10, motivo: 'x' }, seq(face(10, 20))).texto, /= 9 contra CD 10: FALHA/);
 // Ataque com 20 natural acerta mesmo contra CA alta.
-assert.match(resolverRolagem(ficha, { tipo: 'ataque', cd: 30, motivo: 'x' }, seq(face(20, 20))), /SUCESSO.*CRÍTICO/);
+assert.match(resolverRolagem(ficha, { tipo: 'ataque', cd: 30, motivo: 'x' }, seq(face(20, 20))).texto, /SUCESSO.*CRÍTICO/);
 // Vantagem usa o maior.
-assert.match(resolverRolagem(ficha, { tipo: 'salvaguarda', atributo: 'DES', vantagem: 'vantagem', motivo: 'x' }, seq(face(3, 20), face(17, 20))), /\[3, 17\] \(vantagem\) 17 \+5 = 22/);
-assert.match(resolverRolagem(ficha, { tipo: 'dano', dados: '1d6+3', motivo: 'x' }, seq(face(4, 6))), /= 7$/);
+assert.match(resolverRolagem(ficha, { tipo: 'salvaguarda', atributo: 'DES', vantagem: 'vantagem', motivo: 'x' }, seq(face(3, 20), face(17, 20))).texto, /\[3, 17\] \(vantagem\) 17 \+5 = 22/);
+assert.match(resolverRolagem(ficha, { tipo: 'dano', dados: '1d6+3', motivo: 'x' }, seq(face(4, 6))).texto, /= 7$/);
+// Ataque que acerta devolve o dano a rolar (dados dobrados no crítico); erro ou falta de CA, não.
+// DES +3, proficiência +2: d20 10 = 15 contra CA 15.
+const ataque = { tipo: 'ataque', cd: 15, dano: '1d6+3', motivo: 'x' } as const;
+assert.equal(resolverRolagem(ficha, ataque, seq(face(10, 20))).dano, '1d6+3', 'acertou: dano');
+assert.equal(resolverRolagem(ficha, ataque, seq(face(20, 20))).dano, '2d6+3', 'crítico: dobro de dados');
+assert.equal(resolverRolagem(ficha, ataque, seq(face(9, 20))).dano, undefined, 'errou: sem dano');
+assert.equal(resolverRolagem(ficha, { ...ataque, cd: undefined }, seq(face(20, 20))).dano, undefined, 'sem CA: sem dano');
+assert.equal(resolverRolagem(ficha, { ...ataque, dano: 'muito' }, seq(face(10, 20))).dano, undefined, 'dano inválido');
 
 // --- Ficha após resposta do Mestre ---
 const f2 = aplicarResposta(ficha, { pv_delta: -15, itens_ganhos: [{ nome: 'Corda de cânhamo', kg: 2.5 }], itens_perdidos: ['adaga'] });
@@ -112,6 +123,44 @@ const f4 = aplicarResposta({ ...ficha, xp: 290 }, { xp_ganho: 20 });
 assert.deepEqual([f4.nivel, f4.xp, f4.pvMax], [2, 310, pvMaximo('Ladino', 2, 14)]);
 assert.equal(aplicarResposta(ficha, { xp_ganho: 3000 }).nivel, 4, '3000 XP: nível 4');
 assert.equal(aplicarResposta({ ...ficha, nivel: 20, xp: 355000 }, { xp_ganho: 99999 }).nivel, 20);
+
+// --- 0 PV: salvaguardas contra a morte (SRD 5.2.1) ---
+const caiu = aplicarResposta(ficha, { pv_delta: -12 });
+assert.deepEqual([caiu.pv, caiu.morte, caiu.morto], [0, { sucessos: 0, falhas: 0 }, undefined], 'cair a 0 PV');
+assert.equal(aplicarResposta(ficha, { pv_delta: -20 }).morto, true, 'dano massivo: sobra 10 ≥ PV máximo 10');
+assert.deepEqual(aplicarResposta(caiu, { pv_delta: -3 }).morte, { sucessos: 0, falhas: 1 }, 'dano caído: 1 falha');
+assert.deepEqual(aplicarResposta({ ...caiu, morte: { sucessos: 0, falhas: 0, estavel: true } }, { pv_delta: -1 }).morte, { sucessos: 0, falhas: 1 }, 'dano tira o estável');
+assert.equal(aplicarResposta({ ...caiu, morte: { sucessos: 1, falhas: 2 } }, { pv_delta: -1 }).morto, true, '3ª falha pelo dano: morte');
+const curado = aplicarResposta({ ...caiu, morte: { sucessos: 1, falhas: 2 } }, { pv_delta: 4 });
+assert.deepEqual([curado.pv, curado.morte], [4, undefined], 'cura acorda');
+const vinte = salvarDaMorte(caiu, seq(face(20, 20)));
+assert.deepEqual([vinte.ficha.pv, vinte.ficha.morte], [1, undefined], '20 natural: volta com 1 PV');
+assert.deepEqual(salvarDaMorte(caiu, seq(face(1, 20))).ficha.morte, { sucessos: 0, falhas: 2 }, '1 natural: duas falhas');
+const estavel = salvarDaMorte({ ...caiu, morte: { sucessos: 2, falhas: 1 } }, seq(face(10, 20)));
+assert.deepEqual(estavel.ficha.morte, { sucessos: 0, falhas: 0, estavel: true }, '3 sucessos: estável, contadores zerados');
+assert.match(estavel.texto, /ESTÁVEL/);
+const morto = salvarDaMorte({ ...caiu, morte: { sucessos: 2, falhas: 2 } }, seq(face(9, 20)));
+assert.equal(morto.ficha.morto, true, '3 falhas: morte');
+assert.match(morto.texto, /MORTE/);
+
+// --- Rolagens do Mestre: o app rola sozinho e aplica nos PV ---
+const orc = { motivo: 'Orc ataca', bonus: 5, contra: 14, dados: '1d12+3', no_jogador: 'dano' } as const;
+const acerto = rolarDoMestre(ficha, [orc], seq(face(9, 20), face(4, 12)));
+assert.equal(acerto.ficha.pv, 3, '9+5 = 14 acerta CA 14: 4+3 = 7 de dano');
+assert.match(acerto.textos[0], /^\[ROLAGEM DO MESTRE\] Orc ataca: d20 9 \+5 = 14 contra 14: SUCESSO · 1d12\+3: \[4\] \+3 = 7 de dano em Teste \(PV 10 → 3\)$/);
+assert.equal(rolarDoMestre(ficha, [orc], seq(face(8, 20))).ficha.pv, 10, 'erra: PV igual');
+assert.equal(rolarDoMestre(ficha, [orc], seq(face(1, 20))).ficha.pv, 10, '1 natural erra sempre');
+const critico = rolarDoMestre(ficha, [{ ...orc, contra: 40 }], seq(face(20, 20), face(1, 12), face(1, 12)));
+assert.match(critico.textos[0], /ACERTO CRÍTICO\) · 2d12\+3: \[1, 1\] \+3 = 5/, '20 natural acerta e dobra os dados');
+assert.equal(rolarDoMestre({ ...ficha, pv: 5 }, [{ motivo: 'Poção', dados: '2d4+2', no_jogador: 'cura' }], seq(face(4, 4))).ficha.pv, 10, 'cura até o máximo');
+const save = rolarDoMestre(ficha, [{ motivo: 'Goblin resiste', bonus: 2, contra: 13 }], seq(face(20, 20)));
+assert.deepEqual([save.ficha, save.textos[0]], [ficha, '[ROLAGEM DO MESTRE] Goblin resiste: d20 20 +2 = 22 contra 13: SUCESSO'], 'sem dados: só o texto');
+assert.match(rolarDoMestre(ficha, [{ motivo: 'x', dados: 'muito', no_jogador: 'dano' }]).textos[0], /inválidos, sem efeito/);
+assert.equal(rolarDoMestre(ficha, [{ motivo: 'x', dados: 'muito', no_jogador: 'dano' }]).ficha.pv, 10);
+assert.deepEqual(rolarDoMestre(caiu, [orc], seq(face(15, 20), face(1, 12))).ficha.morte, { sucessos: 0, falhas: 1 }, 'dano caído: 1 falha');
+assert.deepEqual(rolarDoMestre(caiu, [orc], seq(face(20, 20), face(1, 12))).ficha.morte, { sucessos: 0, falhas: 2 }, 'crítico caído: 2 falhas');
+assert.equal(rolarDoMestre(ficha, [{ motivo: 'Queda', dados: '20d1', no_jogador: 'dano' }]).ficha.morto, true, 'dano massivo mata');
+assert.equal(rolarDoMestre(ficha, [orc, orc], seq(face(15, 20), face(4, 12))).ficha.pv, 0, 'duas rolagens somam');
 
 // --- Aumento de atributo (níveis 4, 8, 12, 16; Guerreiro 6 e 14; Ladino 10) ---
 assert.deepEqual([aumentosAte('Guerreiro', 6), aumentosAte('Ladino', 10), aumentosAte('Mago', 3)], [2, 3, 0]);

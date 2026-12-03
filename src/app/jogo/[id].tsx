@@ -6,7 +6,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { aplicarAumento, aplicarResposta, mod, resolverRolagem, sinal } from '@/dados';
+import { aplicarAumento, aplicarResposta, mod, type Rolagem, resolverRolagem, rolarDoMestre, salvarDaMorte, sinal } from '@/dados';
 import { cabe, cargaMaxima, cargaNo, kg, largar, mover, pesoDe, pesoTotal, recipientes } from '@/itens';
 import { type Fase, jogar, type Msg } from '@/mestre';
 import {
@@ -21,7 +21,8 @@ const TEXTO_FASE: Record<Fase, string> = {
   mestre: 'O Mestre está pensando…',
   conferindo: 'Jev conferindo a regra de ouro…',
 };
-const ehAvisoInventario = (m: Msg) => m.de === 'sistema' && m.texto.startsWith('[INVENTÁRIO]');
+// Avisos de inventário e rolagens do Mestre não contam como última mensagem: não somem com o pedido de rolagem nem as sugestões.
+const ehAviso = (m: Msg) => m.de === 'sistema' && (m.texto.startsWith('[INVENTÁRIO]') || m.texto.startsWith('[ROLAGEM DO MESTRE]'));
 const nomeItem = (g: string | { nome: string }) => (typeof g === 'string' ? g : g.nome);
 
 export default function Jogo() {
@@ -46,21 +47,28 @@ export default function Jogo() {
     return () => subs.forEach((x) => x.remove());
   }, []);
 
-  async function enviar(base: Campanha, msg?: Msg) {
+  async function enviar(base: Campanha, msg?: Msg): Promise<void> {
     let atual: Campanha = msg ? { ...base, mensagens: [...base.mensagens, msg] } : base;
+    let morreuAgora = false;
     setC(atual);
     setErro(undefined);
     setPensando(true);
     await salvarCampanha(atual);
     try {
       const r = await jogar(atual, atual.mensagens, setFase);
-      const ficha = aplicarResposta(atual.ficha, r, atual.sessaoZero.progressao ?? 'xp');
+      // Os dados dos monstros: o app rola sozinho, depois do que o Mestre decidiu, e mostra cada resultado.
+      const { ficha, textos } = rolarDoMestre(aplicarResposta(atual.ficha, r, atual.sessaoZero.progressao ?? 'xp'), r.rolagens_mestre);
       const subiu = ficha.nivel > atual.ficha.nivel ? ficha.nivel : undefined;
+      morreuAgora = !!ficha.morto && !atual.ficha.morto && !r.fim;
       atual = {
         ...atual,
         ficha,
-        fim: atual.fim || r.fim,
-        mensagens: [...atual.mensagens, { de: 'mestre', resposta: r, ...(subiu ? { subiu } : {}) }],
+        fim: atual.fim || r.fim || ficha.morto,
+        mensagens: [
+          ...atual.mensagens,
+          { de: 'mestre', resposta: r, ...(subiu ? { subiu } : {}) },
+          ...textos.map((texto): Msg => ({ de: 'sistema', texto })),
+        ],
       };
       setC(atual);
       await salvarCampanha(atual);
@@ -69,6 +77,8 @@ export default function Jogo() {
     } finally {
       setPensando(false);
     }
+    // Morreu pelo dano desta resposta: o Mestre ainda narra o fim, uma última vez.
+    if (morreuAgora) return enviar(atual, { de: 'sistema', texto: `[MORTE] ${atual.ficha.nome} morreu.`, oculto: true });
   }
 
   useEffect(() => {
@@ -84,13 +94,15 @@ export default function Jogo() {
   const f = c.ficha;
   const porXp = (c.sessaoZero.progressao ?? 'xp') === 'xp';
   const proximo = xpProximo(f.nivel);
-  // Avisos de inventário (item largado) não contam como última mensagem: não somem com a rolagem pendente.
-  const ultima = c.mensagens.findLast((m) => !ehAvisoInventario(m));
+  const caido = f.pv === 0 && !f.morto && !f.morte?.estavel; // inconsciente: só pode rolar as salvaguardas
+  const estado = f.morto ? ' (morto)' : f.pv > 0 ? '' : f.morte?.estavel ? ' (estável)' : ' (caído)';
+  const ultima = c.mensagens.findLast((m) => !ehAviso(m));
   const pedido = ultima?.de === 'mestre' ? ultima.resposta.rolagem : undefined;
+  const danoPendente = ultima?.de === 'sistema' ? ultima.dano : undefined; // o ataque acertou: rola o dano antes do Mestre
   const sugestoes = ultima?.de === 'mestre' && !pedido ? ultima.resposta.sugestoes : [];
-  const visiveis = c.mensagens.filter((m) => !(m.de !== 'mestre' && m.oculto) || ehAvisoInventario(m));
+  const visiveis = c.mensagens.filter((m) => !(m.de !== 'mestre' && m.oculto) || ehAviso(m));
   const falar = (texto: string) => {
-    if (!texto.trim() || pensando) return;
+    if (!texto.trim() || pensando || c.fim || caido || danoPendente) return;
     setEntrada('');
     enviar(c, { de: 'jogador', texto: texto.trim() });
   };
@@ -101,6 +113,19 @@ export default function Jogo() {
     setC(novo);
     void salvarCampanha(novo);
   };
+  // Ataque que acertou fica salvo só no aparelho; vai ao Mestre junto com o dano.
+  const rolarPedido = (r: Rolagem) => {
+    const { texto, dano } = resolverRolagem(f, r);
+    if (!dano) return enviar(c, { de: 'sistema', texto });
+    const novo: Campanha = { ...c, mensagens: [...c.mensagens, { de: 'sistema', texto, dano }] };
+    setC(novo);
+    void salvarCampanha(novo);
+  };
+  const rolarMorte = () => {
+    const { ficha, texto } = salvarDaMorte(f);
+    enviar({ ...c, ficha, fim: c.fim || ficha.morto }, { de: 'sistema', texto });
+  };
+
   const mudarItens = (itens: Item[], largados: Item[] = []) => {
     const aviso: Msg[] = largados.length
       ? [{ de: 'sistema', oculto: true, texto: `[INVENTÁRIO] ${f.nome} largou: ${largados.map((l) => (l.qtd > 1 ? `${l.nome} ×${l.qtd}` : l.nome)).join(', ')}` }]
@@ -119,7 +144,7 @@ export default function Jogo() {
             <View style={{ flexDirection: 'row', gap: 16 }}>
               <Pressable onPress={() => setVerFicha(true)} accessibilityLabel="Ver ficha"><Text style={{ color: C.ouro, fontSize: 16 }}>Ficha</Text></Pressable>
               <Pressable
-                onPress={() => !pensando && enviar(c, { de: 'sistema', texto: '[X-CARD]', oculto: true })}
+                onPress={() => !pensando && !c.fim && enviar(c, { de: 'sistema', texto: '[X-CARD]', oculto: true })}
                 accessibilityLabel="X-Card: mudar a cena">
                 <Text style={{ color: C.vermelho, fontSize: 16, fontWeight: '800' }}>✕</Text>
               </Pressable>
@@ -128,7 +153,7 @@ export default function Jogo() {
         }}
       />
       <Text style={[s.meta, { textAlign: 'center', paddingVertical: 6, borderBottomWidth: 1, borderColor: C.borda }]}>
-        {f.nome} · Nv {f.nivel}{porXp ? ` · XP ${f.xp}${proximo ? `/${proximo}` : ''}` : ''} · PV {f.pv}/{f.pvMax}{f.pv === 0 ? ' (caído)' : ''} · CA {f.ca}
+        {f.nome} · Nv {f.nivel}{porXp ? ` · XP ${f.xp}${proximo ? `/${proximo}` : ''}` : ''} · PV {f.pv}/{f.pvMax}{estado} · CA {f.ca}
       </Text>
 
       <FlatList
@@ -160,7 +185,7 @@ export default function Jogo() {
             </View>
           ) : (
             <Text style={[s.meta, { textAlign: 'center', color: C.ouro }]}>
-              {m.texto.startsWith('[INVENTÁRIO] ') ? `🎒 ${m.texto.slice(13)}` : `🎲 ${m.texto.replace('[ROLAGEM] ', '')}`}
+              {m.texto.startsWith('[INVENTÁRIO] ') ? `🎒 ${m.texto.slice(13)}` : `🎲 ${m.texto.replace(/^\[ROLAGEM( DO MESTRE)?\] /, '')}`}
             </Text>
           )
         }
@@ -177,14 +202,26 @@ export default function Jogo() {
             <Text style={{ color: C.vermelho }}>{erro}</Text>
             <Botao titulo="Tentar de novo" secundario onPress={() => enviar(c)} />
           </View>
+        ) : c.fim ? (
+          <Text style={[s.meta, { color: C.ouro, textAlign: 'center' }]}>{f.morto ? `☠️ ${f.nome} morreu. ` : ''}Aventura concluída.</Text>
+        ) : caido ? (
+          <Botao
+            titulo={`🎲 Salvaguarda contra a morte · ✓ ${f.morte?.sucessos ?? 0}/3 · ✗ ${f.morte?.falhas ?? 0}/3`}
+            onPress={rolarMorte}
+          />
+        ) : danoPendente ? (
+          <Botao
+            titulo={`🎲 Rolar dano: ${danoPendente}`}
+            onPress={() => enviar(c, { de: 'sistema', texto: resolverRolagem(f, { tipo: 'dano', dados: danoPendente, motivo: 'dano' }).texto })}
+          />
         ) : pedido ? (
-          <Botao titulo={`🎲 Rolar: ${pedido.motivo}`} onPress={() => enviar(c, { de: 'sistema', texto: resolverRolagem(f, pedido) })} />
+          <Botao titulo={`🎲 Rolar: ${pedido.motivo}`} onPress={() => rolarPedido(pedido)} />
         ) : sugestoes.length ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }} keyboardShouldPersistTaps="handled">
             {sugestoes.map((t) => <Chip key={t} label={t} onPress={() => falar(t)} />)}
           </ScrollView>
         ) : null}
-        {c.fim ? <Text style={[s.meta, { color: C.ouro }]}>Aventura concluída. Conte ao Mestre suas estrelas e desejos.</Text> : null}
+        {c.fim || caido || danoPendente ? null : (
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <TextInput
             style={[s.input, { flex: 1, maxHeight: 120 }]}
@@ -201,6 +238,7 @@ export default function Jogo() {
             <Text style={s.botaoTexto}>➤</Text>
           </Pressable>
         </View>
+        )}
       </View>
 
       <Modal visible={verFicha} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setVerFicha(false)}>
