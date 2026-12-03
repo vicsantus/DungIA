@@ -1,6 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { mod, pvMaximo, rolar4d6, sinal, sugerirAtributos } from '@/dados';
@@ -40,6 +41,7 @@ function Preparar({ h }: { h: Historia }) {
   const [veus, setVeus] = useState<string[]>([]);
   const [progressao, setProgressao] = useState<Progressao>('xp');
   const insets = useSafeAreaInsets();
+  const alturaHeader = useHeaderHeight();
 
   const escolherMetodo = (m: typeof metodo) => {
     setMetodo(m);
@@ -70,7 +72,9 @@ function Preparar({ h }: { h: Historia }) {
   };
 
   return (
-    <ScrollView style={s.tela} contentContainerStyle={[s.conteudo, { paddingBottom: 40 + insets.bottom }]} keyboardShouldPersistTaps="handled">
+    // Android edge-to-edge: a janela não encolhe com o teclado; o padding abre espaço para rolar até o campo.
+    <KeyboardAvoidingView style={s.tela} behavior={Platform.OS === 'android' ? 'padding' : undefined} keyboardVerticalOffset={alturaHeader}>
+    <ScrollView style={s.tela} contentContainerStyle={[s.conteudo, { paddingBottom: 40 + insets.bottom }]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <HistoriaDetalhe h={h} />
 
       <Secao titulo="Sessão zero">
@@ -141,5 +145,6 @@ function Preparar({ h }: { h: Historia }) {
 
       <Botao titulo={nome.trim() ? `Começar como ${nome.trim()}` : 'Dê um nome ao personagem'} desabilitado={!nome.trim()} onPress={comecar} />
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 }

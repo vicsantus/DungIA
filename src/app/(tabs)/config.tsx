@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { GUIA } from '@/guia';
@@ -88,7 +88,9 @@ export default function Config() {
 
   return (
     <SafeAreaView style={s.tela} edges={['top']}>
-      <ScrollView contentContainerStyle={s.conteudo} keyboardShouldPersistTaps="handled">
+      {/* Android edge-to-edge: a janela não encolhe com o teclado; o padding abre espaço para rolar até o campo. */}
+      <KeyboardAvoidingView style={s.tela} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={s.conteudo} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         <Text style={s.titulo}>Configurações</Text>
 
         {disponivel ? (
@@ -204,6 +206,7 @@ export default function Config() {
           described in the Creative Commons 3.0 Attribution License (https://creativecommons.org/licenses/by/3.0/).
         </Text>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

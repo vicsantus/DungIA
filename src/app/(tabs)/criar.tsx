@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { Historia } from '@/historias';
@@ -57,7 +57,9 @@ export default function Criar() {
 
   return (
     <SafeAreaView style={s.tela} edges={['top']}>
-      <ScrollView contentContainerStyle={s.conteudo} keyboardShouldPersistTaps="handled">
+      {/* Android edge-to-edge: a janela não encolhe com o teclado; o padding abre espaço para rolar até o campo. */}
+      <KeyboardAvoidingView style={s.tela} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={s.conteudo} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         {previa ? (
           <>
             <HistoriaDetalhe h={previa} />
@@ -97,6 +99,7 @@ export default function Criar() {
           </>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
