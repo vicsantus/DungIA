@@ -69,6 +69,12 @@ export const XP_NIVEL = [0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64
 export const xpMinimo = (nivel: number) => XP_NIVEL[Math.min(20, Math.max(1, nivel)) - 1];
 export const xpProximo = (nivel: number): number | undefined => XP_NIVEL[nivel];
 
+// SRD 5.2.1: Aumento no Valor de Atributo nos níveis 4, 8, 12 e 16 (Guerreiro também 6 e 14; Ladino também 10).
+// shortcut: o nível 19 (Dádiva Épica) e os outros talentos ficam de fora; incluir quando alguém pedir talentos.
+const NIVEIS_AUMENTO: Partial<Record<Classe, number[]>> = { Guerreiro: [6, 14], Ladino: [10] };
+export const aumentosAte = (classe: Classe, nivel: number) =>
+  [4, 8, 12, 16, ...(NIVEIS_AUMENTO[classe] ?? [])].filter((n) => n <= nivel).length;
+
 // Guia 2.5: progressão por marco ou XP, decidida na sessão zero.
 export type Progressao = 'xp' | 'marco';
 
@@ -90,6 +96,7 @@ export type Ficha = {
   pericias: string[];
   itens: Item[];
   magias: string[];
+  aumentos?: number; // aumentos de atributo ainda não usados
 };
 
 // --- Textos para o jogador (Manual e dicas). SRD 5.2.1 e GUIA. ---

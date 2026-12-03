@@ -6,7 +6,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { aplicarResposta, mod, resolverRolagem, sinal } from '@/dados';
+import { aplicarAumento, aplicarResposta, mod, resolverRolagem, sinal } from '@/dados';
 import { cabe, cargaMaxima, cargaNo, kg, largar, mover, pesoDe, pesoTotal, recipientes } from '@/itens';
 import { type Fase, jogar, type Msg } from '@/mestre';
 import {
@@ -96,6 +96,11 @@ export default function Jogo() {
   };
 
   // Mudanças no inventário são locais (sem IA). Largar deixa um aviso oculto que vai junto com a próxima ação.
+  const salvarFicha = (ficha: Ficha) => {
+    const novo: Campanha = { ...c, ficha };
+    setC(novo);
+    void salvarCampanha(novo);
+  };
   const mudarItens = (itens: Item[], largados: Item[] = []) => {
     const aviso: Msg[] = largados.length
       ? [{ de: 'sistema', oculto: true, texto: `[INVENTÁRIO] ${f.nome} largou: ${largados.map((l) => (l.qtd > 1 ? `${l.nome} ×${l.qtd}` : l.nome)).join(', ')}` }]
@@ -143,8 +148,11 @@ export default function Jogo() {
               ) : null}
               {m.resposta.itens_ganhos?.length ? <Text style={[s.meta, { color: C.ouro }]}>+ {m.resposta.itens_ganhos.map(nomeItem).join(', ')}</Text> : null}
               {m.resposta.xp_ganho ? <Text style={[s.meta, { color: C.ouro }]}>✨ +{m.resposta.xp_ganho} XP</Text> : null}
-              {m.subiu ? <Text style={{ color: C.ouro, marginTop: 6 }}>⭐ Você subiu para o nível {m.subiu}!</Text>
-              : m.resposta.marco ? <Text style={{ color: C.ouro, marginTop: 6 }}>⭐ Marco! Você subiu de nível.</Text> : null}
+              {m.subiu ? (
+                <Text style={{ color: C.ouro, marginTop: 6 }}>
+                  ⭐ Você subiu para o nível {m.subiu}!{f.aumentos ? ' Abra a Ficha para usar seu aumento de atributo.' : ''}
+                </Text>
+              ) : null}
             </View>
           ) : m.de === 'jogador' ? (
             <View style={{ alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: '#3b2f22', borderRadius: 12, padding: 12 }}>
@@ -196,17 +204,25 @@ export default function Jogo() {
       </View>
 
       <Modal visible={verFicha} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setVerFicha(false)}>
-        <FichaCompleta c={c} f={f} porXp={porXp} proximo={proximo} mudarItens={mudarItens} fechar={() => setVerFicha(false)} />
+        <FichaCompleta c={c} f={f} porXp={porXp} proximo={proximo} mudarItens={mudarItens} salvarFicha={salvarFicha} fechar={() => setVerFicha(false)} />
       </Modal>
     </KeyboardAvoidingView>
   );
 }
 
-function FichaCompleta({ c, f, porXp, proximo, mudarItens, fechar }: {
-  c: Campanha; f: Ficha; porXp: boolean; proximo?: number; mudarItens: (itens: Item[], largados?: Item[]) => void; fechar: () => void;
+function FichaCompleta({ c, f, porXp, proximo, mudarItens, salvarFicha, fechar }: {
+  c: Campanha; f: Ficha; porXp: boolean; proximo?: number; mudarItens: (itens: Item[], largados?: Item[]) => void;
+  salvarFicha: (f: Ficha) => void; fechar: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const [atr, setAtr] = useState<Atributo>();
+  const [pontos, setPontos] = useState<Atributo[]>([]); // aumento de atributo em andamento (2 pontos)
+  const valor = (a: Atributo) => f.atributos[a] + pontos.filter((p) => p === a).length;
+  const confirmarAumento = () => {
+    const n = aplicarAumento(f, pontos);
+    if (n) salvarFicha(n);
+    setPontos([]);
+  };
   const [per, setPer] = useState<string>();
   return (
     <ScrollView style={s.tela} contentContainerStyle={[s.conteudo, { paddingBottom: 40 + insets.bottom }]}>
@@ -215,12 +231,36 @@ function FichaCompleta({ c, f, porXp, proximo, mudarItens, fechar }: {
       <Text style={s.meta}>PV {f.pv}/{f.pvMax} · CA {f.ca} · Proficiência {sinal(proficiencia(f.nivel))}</Text>
       {porXp ? <Text style={s.meta}>XP {f.xp}{proximo ? ` / ${proximo} para o nível ${f.nivel + 1}` : ' (nível máximo)'}</Text> : null}
       <Secao titulo="Atributos">
+        {f.aumentos ? (
+          <Text style={[s.dica, { marginBottom: 6 }]}>
+            Aumento de atributo ({f.aumentos}): ponha 2 pontos, +2 num atributo ou +1 em dois (máximo 20). Faltam {2 - pontos.length}.
+          </Text>
+        ) : null}
         {ATRIBUTOS.map((a) => (
-          <Pressable key={a} onPress={() => setAtr(atr === a ? undefined : a)} accessibilityRole="button">
-            <Text style={[s.item, atr === a && { color: C.ouro }]}>{NOME_ATRIBUTO[a]}: {f.atributos[a]} ({sinal(mod(f.atributos[a]))}) ⓘ</Text>
-          </Pressable>
+          <View key={a} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Pressable style={{ flex: 1 }} onPress={() => setAtr(atr === a ? undefined : a)} accessibilityRole="button">
+              <Text style={[s.item, (atr === a || valor(a) > f.atributos[a]) && { color: C.ouro }]}>
+                {NOME_ATRIBUTO[a]}: {valor(a)} ({sinal(mod(valor(a)))}) ⓘ
+              </Text>
+            </Pressable>
+            {f.aumentos && pontos.length < 2 && valor(a) < 20 ? (
+              <Pressable
+                onPress={() => setPontos([...pontos, a])}
+                style={s.chip}
+                accessibilityRole="button"
+                accessibilityLabel={`Mais 1 ponto em ${NOME_ATRIBUTO[a]}`}>
+                <Text style={s.chipTexto}>+1</Text>
+              </Pressable>
+            ) : null}
+          </View>
         ))}
         {atr ? <Text style={s.dica}>{DESCRICAO_ATRIBUTO[atr]}</Text> : null}
+        {pontos.length ? (
+          <View style={{ gap: 8, marginTop: 8 }}>
+            <Botao titulo="Confirmar aumento" desabilitado={pontos.length !== 2} onPress={confirmarAumento} />
+            <Botao titulo="Desfazer" secundario onPress={() => setPontos([])} />
+          </View>
+        ) : null}
       </Secao>
       <Secao titulo="Perícias">
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>

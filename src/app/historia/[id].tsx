@@ -9,7 +9,7 @@ import { HISTORIAS, type Historia } from '@/historias';
 import { criarItens } from '@/itens';
 import { TEMAS_SENSIVEIS } from '@/manual';
 import {
-  ARRANJO_PADRAO, type Atributo, ATRIBUTOS, DESCRICAO_ATRIBUTO, type Ficha, NOME_ATRIBUTO, type Progressao, xpMinimo,
+  ARRANJO_PADRAO, type Atributo, ATRIBUTOS, aumentosAte, DESCRICAO_ATRIBUTO, type Ficha, NOME_ATRIBUTO, type Progressao, xpMinimo,
 } from '@/regras';
 import { lerCustom, salvarCampanha } from '@/store';
 import { Ajuda, Botao, C, CampoComOpcoes, Chip, Escolha, HistoriaDetalhe, s, Secao } from '@/ui';
@@ -64,6 +64,7 @@ function Preparar({ h }: { h: Historia }) {
     const ficha: Ficha = {
       nome: nome.trim(), especie: p.especie, classe: p.classe, antecedente: p.antecedente, nivel: h.nivel, xp: xpMinimo(h.nivel),
       atributos, pvMax, pv: pvMax, ca: p.ca, pericias: p.pericias, itens: criarItens(p.equipamento), magias: p.magias ?? [],
+      aumentos: aumentosAte(p.classe, h.nivel), // começa no nível 4+: os aumentos ficam para usar na Ficha
     };
     const id = `${Date.now()}`;
     const sessaoZero = { linhas: linhas.join(', '), veus: veus.join(', '), progressao };

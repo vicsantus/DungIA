@@ -1,6 +1,8 @@
 import { criarItens, itemGanho, perderItem } from './itens';
 import type { RespostaMestre } from './mestre';
-import { type Atributo, CLASSES, type Classe, type Ficha, type Item, PERICIAS, type Progressao, proficiencia, xpMinimo } from './regras';
+import {
+  type Atributo, aumentosAte, CLASSES, type Classe, type Ficha, type Item, PERICIAS, type Progressao, proficiencia, xpMinimo,
+} from './regras';
 
 export type Rnd = () => number;
 export type Vantagem = 'normal' | 'vantagem' | 'desvantagem';
@@ -85,11 +87,26 @@ export function resolverRolagem(f: Ficha, r: Rolagem, rnd: Rnd = Math.random) {
   return texto;
 }
 
+// Aumento no Valor de Atributo: 2 pontos (+2 num atributo ou +1 em dois), máximo 20. Null se a escolha não vale.
+export function aplicarAumento(f: Ficha, escolhas: Atributo[]): Ficha | null {
+  if (!f.aumentos || escolhas.length !== 2) return null;
+  const atributos = { ...f.atributos };
+  for (const a of escolhas) atributos[a]++;
+  if (escolhas.some((a) => atributos[a] > 20)) return null;
+  // shortcut: a CA vem pronta da história e não acompanha a DES; recalcular quando a ficha guardar a armadura.
+  const pvMax = pvMaximo(f.classe, f.nivel, atributos.CON);
+  return { ...f, atributos, aumentos: f.aumentos - 1, pvMax, pv: f.pv ? f.pv + pvMax - f.pvMax : 0 };
+}
+
 // Fichas salvas antes do XP e do inventário por peso: XP = mínimo do nível; equipamento (texto) vira itens.
+// Fichas de antes dos aumentos de atributo recebem os do nível que já têm.
 export type FichaAntiga = Omit<Ficha, 'xp' | 'itens'> & { xp?: number; itens?: Item[]; equipamento?: string[] };
 export function migrarFicha(f: FichaAntiga): Ficha {
   const { equipamento, ...resto } = f;
-  return { ...resto, xp: f.xp ?? xpMinimo(f.nivel), itens: f.itens ?? criarItens(equipamento ?? []) };
+  return {
+    ...resto, xp: f.xp ?? xpMinimo(f.nivel), itens: f.itens ?? criarItens(equipamento ?? []),
+    aumentos: f.aumentos ?? aumentosAte(f.classe, f.nivel),
+  };
 }
 
 // Aplica na ficha o que o Mestre decidiu (PV, itens, XP ou marco de nível).
@@ -105,7 +122,8 @@ export function aplicarResposta(
 
   const subirPara = (nivel: number) => {
     const pvMax = pvMaximo(n.classe, nivel, n.atributos.CON);
-    n = { ...n, nivel, pv: n.pv + pvMax - n.pvMax, pvMax };
+    const aumentos = (n.aumentos ?? 0) + aumentosAte(n.classe, nivel) - aumentosAte(n.classe, n.nivel);
+    n = { ...n, nivel, pv: n.pv + pvMax - n.pvMax, pvMax, aumentos };
   };
   if (progressao === 'xp') {
     if (r.xp_ganho && r.xp_ganho > 0) n.xp += Math.round(r.xp_ganho);

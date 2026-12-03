@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 
 import { readdirSync } from 'node:fs';
 
-import { aplicarResposta, migrarFicha, mod, pvMaximo, resolverRolagem, rolar4d6, rolarExpressao, sugerirAtributos } from '../src/dados';
+import { aplicarAumento, aplicarResposta, migrarFicha, mod, pvMaximo, resolverRolagem, rolar4d6, rolarExpressao, sugerirAtributos } from '../src/dados';
 import { GUIA } from '../src/guia';
 import { filtrar, HISTORIAS } from '../src/historias';
 import { cabe, catalogar, criarItens, largar, mover, perderItem, recipientes } from '../src/itens';
@@ -14,7 +14,7 @@ import { topico } from '../src/manual';
 import { dicaModelo, modeloPadrao, modeloValido, opcoesModelo } from '../src/modelos';
 import { chaveDoSave, nomeSave, planejarSync } from '../src/sincronia';
 import {
-  ARRANJO_PADRAO, ATRIBUTOS, CENARIOS, DESCRICAO_PERICIA, ESPECIES, type Ficha, NOMES_CLASSES, PERICIAS, PILARES, TONS,
+  ARRANJO_PADRAO, ATRIBUTOS, aumentosAte, CENARIOS, DESCRICAO_PERICIA, ESPECIES, type Ficha, NOMES_CLASSES, PERICIAS, PILARES, TONS,
 } from '../src/regras';
 
 let nId = 0;
@@ -112,6 +112,22 @@ const f4 = aplicarResposta({ ...ficha, xp: 290 }, { xp_ganho: 20 });
 assert.deepEqual([f4.nivel, f4.xp, f4.pvMax], [2, 310, pvMaximo('Ladino', 2, 14)]);
 assert.equal(aplicarResposta(ficha, { xp_ganho: 3000 }).nivel, 4, '3000 XP: nível 4');
 assert.equal(aplicarResposta({ ...ficha, nivel: 20, xp: 355000 }, { xp_ganho: 99999 }).nivel, 20);
+
+// --- Aumento de atributo (níveis 4, 8, 12, 16; Guerreiro 6 e 14; Ladino 10) ---
+assert.deepEqual([aumentosAte('Guerreiro', 6), aumentosAte('Ladino', 10), aumentosAte('Mago', 3)], [2, 3, 0]);
+assert.equal(aplicarResposta({ ...ficha, nivel: 3, xp: 900 }, { xp_ganho: 1800 }).aumentos, 1, 'subir para o 4 dá um aumento');
+assert.equal(aplicarResposta({ ...ficha, xp: 0 }, { xp_ganho: 300 }).aumentos, 0, 'subir para o 2 não dá');
+const comAumento = { ...ficha, aumentos: 1 };
+assert.equal(aplicarAumento(comAumento, ['DES', 'DES'])!.atributos.DES, 18, '+2 num atributo');
+const doisUm = aplicarAumento(comAumento, ['CON', 'INT'])!;
+assert.deepEqual([doisUm.atributos.CON, doisUm.atributos.INT, doisUm.aumentos], [15, 13, 0], '+1 em dois');
+const maisCon = aplicarAumento(comAumento, ['CON', 'CON'])!;
+assert.deepEqual([maisCon.pvMax, maisCon.pv], [pvMaximo('Ladino', 1, 16), 10 + pvMaximo('Ladino', 1, 16) - 10], 'CON recalcula o PV');
+assert.equal(aplicarAumento({ ...comAumento, atributos: { ...ficha.atributos, DES: 19 } }, ['DES', 'DES']), null, 'máximo 20');
+assert.equal(aplicarAumento(ficha, ['DES', 'DES']), null, 'sem aumento disponível');
+assert.equal(aplicarAumento(comAumento, ['DES']), null, 'precisa de 2 pontos');
+assert.equal(migrarFicha({ ...ficha, nivel: 5 }).aumentos, 1, 'ficha antiga de nível 5 recebe o aumento do 4');
+assert.equal(migrarFicha({ ...ficha, nivel: 5, aumentos: 0 }).aumentos, 0, 'aumento já usado não volta');
 
 // --- Inventário por peso ---
 assert.deepEqual(catalogar('2 machadinhas'), { nome: 'Machadinhas', qtd: 2, kg: 1, tipo: 'arma', capacidade: undefined });
