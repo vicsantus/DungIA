@@ -1,0 +1,21 @@
+# Glossário
+
+- **Mestre:** a IA (Gemini) que narra a aventura, interpreta NPCs e monstros e decide consequências. Nunca rola dados.
+- **Jev:** IA opcional (TypeSafe) que não escreve, só julga. Escolhe os trechos do GUIA para a cena e confere a resposta do Mestre.
+- **GUIA:** `guia/GUIA.md`, copiado em `src/guia.ts` pelo `npm run guia`. É a regra de ouro do Mestre: lore, regras e técnicas de mestre.
+- **Campanha / partida:** uma aventura em andamento, com história, ficha, sessão zero, mensagens, `fim` e `uso`.
+- **História:** a preparação da aventura (início, cenas, segredos, NPCs, frente, dilema). Existem 100 prontas, e outras podem ser criadas pela IA na aba Criar.
+- **Sessão zero:** o combinado antes de jogar, com linhas, véus e progressão.
+- **Linhas:** temas que nunca aparecem na história.
+- **Véus:** temas que acontecem só fora de cena.
+- **X-Card (✕):** pede ao Mestre para mudar a cena na hora, sem explicação.
+- **Progressão:** como o personagem sobe de nível, por XP ou por marcos (um nível por capítulo).
+- **Rolagem (do jogador):** o dado que o Mestre pede e o jogador rola pelo botão.
+- **Rolagem do Mestre:** o dado de monstro, NPC, armadilha ou efeito que o app rola sozinho e mostra como 🎲.
+- **Dano pendente:** o ataque acertou e falta rolar o dano antes de chamar o Mestre.
+- **Caído:** 0 PV, inconsciente; só rola salvaguardas contra a morte.
+- **Estável:** 0 PV, fora de perigo depois de 3 sucessos.
+- **Morto:** 3 falhas ou dano massivo; a partida termina.
+- **Aumento de atributo:** 2 pontos para distribuir nos níveis do SRD.
+- **Uso:** tokens e custo estimado (US$) do Gemini numa partida.
+- **Burla:** o jogador declarar o resultado da própria ação (achar tesouro, ganhar XP). O Mestre deve negar ou pedir rolagem (GUIA 3.9).
