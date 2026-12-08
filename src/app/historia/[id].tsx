@@ -40,6 +40,7 @@ function Preparar({ h }: { h: Historia }) {
   const [linhas, setLinhas] = useState<string[]>([]);
   const [veus, setVeus] = useState<string[]>([]);
   const [progressao, setProgressao] = useState<Progressao>('xp');
+  const [criando, setCriando] = useState(false); // toque duplo não cria duas partidas
   const insets = useSafeAreaInsets();
   const alturaHeader = useHeaderHeight();
 
@@ -59,6 +60,8 @@ function Preparar({ h }: { h: Historia }) {
   const final = (a: Atributo) => Math.min(20, base[a] + (p.bonus[0] === a ? 2 : 0) + (p.bonus[1] === a ? 1 : 0));
 
   const comecar = async () => {
+    if (criando) return;
+    setCriando(true);
     const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, final(a)])) as Record<Atributo, number>;
     const pvMax = pvMaximo(p.classe, h.nivel, atributos.CON);
     const ficha: Ficha = {
@@ -68,8 +71,12 @@ function Preparar({ h }: { h: Historia }) {
     };
     const id = `${Date.now()}`;
     const sessaoZero = { linhas: linhas.join(', '), veus: veus.join(', '), progressao };
-    await salvarCampanha({ id, historia: h, ficha, sessaoZero, mensagens: [], atualizada: Date.now() });
-    router.replace({ pathname: '/jogo/[id]', params: { id } });
+    try {
+      await salvarCampanha({ id, historia: h, ficha, sessaoZero, mensagens: [], atualizada: Date.now() });
+      router.replace({ pathname: '/jogo/[id]', params: { id } });
+    } finally {
+      setCriando(false);
+    }
   };
 
   return (
@@ -144,7 +151,7 @@ function Preparar({ h }: { h: Historia }) {
         <View style={{ marginTop: 6 }}><Ajuda t="atributos" rotulo="Como funcionam os atributos" /></View>
       </Secao>
 
-      <Botao titulo={nome.trim() ? `Começar como ${nome.trim()}` : 'Dê um nome ao personagem'} desabilitado={!nome.trim()} onPress={comecar} />
+      <Botao titulo={nome.trim() ? `Começar como ${nome.trim()}` : 'Dê um nome ao personagem'} desabilitado={!nome.trim() || criando} onPress={comecar} />
     </ScrollView>
     </KeyboardAvoidingView>
   );
