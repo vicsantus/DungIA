@@ -1,4 +1,4 @@
-import { criarItens, itemGanho, perderItem } from './itens';
+import { criarItens, ganharItem, perderItem } from './itens';
 import type { RespostaMestre } from './mestre';
 import {
   type Atributo, aumentosAte, CLASSES, type Classe, type Ficha, type Item, PERICIAS, type Progressao, proficiencia, xpMinimo,
@@ -26,8 +26,8 @@ export function d20(v: Vantagem = 'normal', rnd: Rnd = Math.random) {
 
 // "2d6+3", "d8", "1d10-1". Retorna null se a expressão não for válida.
 export function rolarExpressao(expr: string, rnd: Rnd = Math.random) {
-  const m = expr.replace(/\s/g, '').match(/^(\d*)d(\d+)([+-]\d+)?$/i);
-  if (!m) return null;
+  const m = expr.replace(/\s/g, '').match(/^(\d*)d([1-9]\d*)([+-]\d+)?$/i);
+  if (!m || /^0+$/.test(m[1])) return null; // "0d6" e "1d0" não são dados
   const qtd = Math.min(Number(m[1] || 1), 100);
   const rolagens = Array.from({ length: qtd }, () => rolar(Number(m[2]), rnd));
   const bonus = Number(m[3] || 0);
@@ -190,7 +190,7 @@ export function aplicarResposta(
   progressao: Progressao = 'xp',
 ): Ficha {
   let n = mudarPv(f, r.pv_delta ?? 0);
-  if (r.itens_ganhos?.length) n.itens = [...n.itens, ...r.itens_ganhos.map((g) => itemGanho(g))];
+  for (const g of r.itens_ganhos ?? []) n.itens = ganharItem(n.itens, g);
   for (const p of r.itens_perdidos ?? []) n.itens = perderItem(n.itens, p);
 
   const subirPara = (nivel: number) => {

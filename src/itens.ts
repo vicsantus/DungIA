@@ -92,6 +92,8 @@ const TABELA: Entrada[] = [
   [/pederneira|isqueiro/, 0.5, 'item'],
   [/aljava/, 0.5, 'item'],
   [/flechas|virotes/, 0.5, 'item'],
+  // Moedas: 50 pesam 0,5 kg (SRD 5.2.1).
+  [/moeda|pecas? de (ouro|prata|cobre|platina|electro)/, 0.01, 'item'],
 ];
 
 const PESO_PADRAO = 0.5;
@@ -154,14 +156,23 @@ export function itemGanho(g: string | { nome: string; kg?: number }, id: () => s
   return { id: id(), nome: c.nome, kg, qtd: c.qtd, local: 'corpo', ...(c.capacidade ? { capacidade: c.capacidade } : {}) };
 }
 
-// Item tirado pelo Mestre (pelo nome): diminui a quantidade ou remove. O conteúdo de um recipiente removido cai no corpo.
+// Item ganho que já existe na ficha (mesmo nome, não é recipiente) soma na pilha: "10 moedas de ouro" + 5 = 15.
+export function ganharItem(itens: Item[], g: string | { nome: string; kg?: number }, id: () => string = novoId): Item[] {
+  const novo = itemGanho(g, id);
+  const pilha = !novo.capacidade && itens.find((i) => !i.capacidade && normalizar(i.nome) === normalizar(novo.nome));
+  return pilha ? itens.map((i) => (i.id === pilha.id ? { ...i, qtd: i.qtd + novo.qtd } : i)) : [...itens, novo];
+}
+
+// Item tirado pelo Mestre (pelo nome, com quantidade opcional: "10 moedas de ouro"): diminui a pilha ou remove.
+// O conteúdo de um recipiente removido cai no corpo.
 export function perderItem(itens: Item[], nome: string): Item[] {
-  const n = normalizar(catalogar(nome).nome);
+  const c = catalogar(nome);
+  const n = normalizar(c.nome);
   const alvo =
     itens.find((i) => normalizar(i.nome) === n) ??
     itens.find((i) => normalizar(i.nome).includes(n) || n.includes(normalizar(i.nome)));
   if (!alvo) return itens;
-  if (alvo.qtd > 1) return itens.map((i) => (i.id === alvo.id ? { ...i, qtd: i.qtd - 1 } : i));
+  if (alvo.qtd > c.qtd) return itens.map((i) => (i.id === alvo.id ? { ...i, qtd: i.qtd - c.qtd } : i));
   return itens.filter((i) => i.id !== alvo.id).map((i) => (i.local === alvo.id ? { ...i, local: 'corpo' } : i));
 }
 
