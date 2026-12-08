@@ -1,6 +1,8 @@
 // Jev (TypeSafe), opcional. Lê o GUIA inteiro e escolhe só os trechos que importam na cena (menos tokens
 // para o Gemini) e confere cada resposta do Mestre contra o GUIA inteiro. Sem React Native: testável no check.
 // API: https://docs.typesafe.ai/api.md — o `state` é cobrado uma vez por requisição, não por pergunta.
+import { buscar } from './rede';
+
 const API = 'https://api.typesafe.ai/v1';
 
 // ponytail: limiares de partida, sem calibração; ajustar olhando partidas reais.
@@ -21,13 +23,7 @@ export const filtrarTrechos = (secoes: Secao[], probs: number[]) =>
 export type Respostas = Record<string, { noul?: number } | undefined>;
 
 // Sem internet (ou, no navegador, bloqueio de CORS) o fetch falha antes de responder.
-async function chamar(url: string, init: RequestInit) {
-  try {
-    return await fetch(url, init);
-  } catch {
-    throw new Error('Não consegui falar com o Jev. Confira a internet.');
-  }
-}
+const chamar = (url: string, init: RequestInit) => buscar(url, init, { quem: 'o Jev', ms: 30_000 });
 
 async function perguntar(chave: string, state: unknown, questions: Record<string, { type: 'noul'; instructions: string }>) {
   const r = await chamar(`${API}/systemone`, {
