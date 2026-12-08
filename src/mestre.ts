@@ -2,9 +2,11 @@
 // trechos da cena, o Jev confere a resposta contra o GUIA inteiro e, se fugir (ou o Jev falhar), refaz com o GUIA inteiro.
 import type { Rolagem, RolagemMestre } from './dados';
 import { GUIA } from './guia';
-import type { Historia } from './historias';
+import { type Historia, normalizarHistoria } from './historias';
 import { escolherTrechos, motivosDeRecusa, secoesDoGuia } from './jev';
 import { ATRIBUTOS, CENARIOS, ESPECIES, type Ficha, NOMES_CLASSES, PERICIAS, type Progressao, TONS, xpProximo } from './regras';
+import { custoChamada, somarUso, type Uso } from './modelos';
+import { buscar } from './rede';
 import { lerChave, lerChaveJev, lerModelo } from './store';
 
 export type RespostaMestre = {
@@ -86,7 +88,7 @@ ${regraDeOuro(comoVem)}
   - Salvaguarda do monstro: {"motivo": "Goblin resiste ao Sono", "bonus": 2, "contra": <CD da magia>}. Iniciativa: {"motivo": "Iniciativa dos goblins", "dados": "1d20+2"}.
   - Com "rolagens_mestre", narre só até o momento do golpe ou do efeito, sem dizer se acertou nem quanto doeu. As linhas "[ROLAGEM DO MESTRE]" trazem o resultado: conte a consequência na próxima resposta.
 - "pv_delta" só para valores fixos, sem dado (ex.: estável acorda com 1 PV). Todo dano ou cura com dado vai em "rolagens_mestre".
-- "itens_ganhos" (com "kg" = o peso do livro, SRD 5.2.1, em quilos como no livro em português): na MESMA resposta em que o personagem pega, recebe, compra, acha e guarda um item que existe na cena (que você descreveu, que um NPC entregou, comprado ou saqueado como você aceitou) e que ainda não está na ficha, inclusive o objeto da missão (ex.: "guardo o fragmento na cintura"). Item que ele pegou e não está em "itens_ganhos" some do inventário. Um item que o jogador diz ter achado só existe se você decidir que está lá.
+- "itens_ganhos" (com "kg" = o peso de UMA unidade no livro, SRD 5.2.1, em quilos como no livro em português; ex.: "20 moedas de ouro" com "kg": 0.01): na MESMA resposta em que o personagem pega, recebe, compra, acha e guarda um item que existe na cena (que você descreveu, que um NPC entregou, comprado ou saqueado como você aceitou) e que ainda não está na ficha, inclusive o objeto da missão (ex.: "guardo o fragmento na cintura"). Item que ele pegou e não está em "itens_ganhos" some do inventário. Um item que o jogador diz ter achado só existe se você decidir que está lá.
 - "itens_perdidos" (o nome como está na ficha): quando ele perde, gasta ou entrega um item.
 - O jogador organiza o próprio inventário: "onde" diz se o item está equipado (no corpo) ou guardado num recipiente; respeite isso. Mensagens "[INVENTÁRIO] …" avisam que ele largou itens: eles ficaram para trás na cena.
 - "sugestoes": 2 ou 3 ações curtas (até 6 palavras) que o jogador poderia tentar; ele pode fazer qualquer outra coisa.
@@ -156,7 +158,11 @@ const SCHEMA_RESPOSTA = {
     itens_ganhos: {
       type: 'array',
       description: 'Todo item da cena que o personagem pegar, receber, comprar ou guardar nesta resposta e que ainda não está na ficha. Item que só o jogador inventou não entra.',
-      items: { type: 'object', properties: { nome: texto, kg: { type: 'number' } }, required: ['nome', 'kg'] },
+      items: {
+        type: 'object',
+        properties: { nome: texto, kg: { type: 'number', description: 'Peso de UMA unidade, em kg.' } },
+        required: ['nome', 'kg'],
+      },
     },
     itens_perdidos: lista,
     xp_ganho: { type: 'integer' },
@@ -235,10 +241,17 @@ const API = 'https://generativelanguage.googleapis.com/v1beta';
 
 type Conteudo = { role: 'user' | 'model'; parts: { text: string }[] };
 
-async function gemini<T>(sistema: string, contents: Conteudo[], schema: object): Promise<T> {
+function erroHttp(status: number, msg?: string) {
+  if (status === 429) return `Limite de uso do Gemini atingido. Espere um pouco ou confira o faturamento no AI Studio. (${msg ?? 429})`;
+  if (status >= 500) return 'O Gemini está sobrecarregado agora. Tente de novo em instantes.';
+  return msg ?? `Erro HTTP ${status}`;
+}
+
+// Uma chamada ao Gemini com resposta em JSON. Devolve também o gasto (tokens e US$) para a partida somar.
+async function gemini<T>(sistema: string, contents: Conteudo[], schema: object): Promise<{ dados: T; uso: Uso }> {
   const [chave, modelo] = await Promise.all([lerChave(), lerModelo()]);
   if (!chave) throw new Error('Cole sua chave do Gemini na aba Config.');
-  const r = await fetch(`${API}/models/${modelo}:generateContent`, {
+  const r = await buscar(`${API}/models/${modelo}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave },
     body: JSON.stringify({
@@ -246,14 +259,24 @@ async function gemini<T>(sistema: string, contents: Conteudo[], schema: object):
       contents,
       generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema },
     }),
-  });
-  const j = await r.json();
+  }, { quem: 'o Gemini' });
+  const j = await r.json().catch(() => ({}));
   if (r.status === 404) throw new Error(`Modelo indisponível (${j.error?.message ?? modelo}). Escolha outro na aba Config.`);
-  if (!r.ok) throw new Error(j.error?.message ?? `Erro HTTP ${r.status}`);
-  const partes: { text?: string; thought?: boolean }[] = j.candidates?.[0]?.content?.parts ?? [];
+  if (!r.ok) throw new Error(erroHttp(r.status, j.error?.message));
+  const candidato = j.candidates?.[0];
+  const partes: { text?: string; thought?: boolean }[] = candidato?.content?.parts ?? [];
   const saida = partes.filter((p) => !p.thought).map((p) => p.text ?? '').join('');
-  if (!saida) throw new Error(j.promptFeedback?.blockReason ? `Bloqueado: ${j.promptFeedback.blockReason}` : 'O Gemini não respondeu.');
-  return JSON.parse(saida) as T;
+  if (j.promptFeedback?.blockReason || candidato?.finishReason === 'SAFETY') {
+    throw new Error('O filtro de segurança do Google bloqueou a resposta. Tente outra ação.');
+  }
+  if (!saida) throw new Error('O Gemini não respondeu. Tente de novo.');
+  try {
+    return { dados: JSON.parse(saida) as T, uso: custoChamada(modelo, j.usageMetadata) };
+  } catch {
+    throw new Error(candidato?.finishReason === 'MAX_TOKENS'
+      ? 'A resposta veio cortada. Tente de novo.'
+      : 'A resposta do Gemini veio num formato inválido. Tente de novo.');
+  }
 }
 
 // Prefixo fixo (constituição + GUIA) primeiro: o Gemini reaproveita em cache entre turnos e campanhas.
@@ -288,11 +311,9 @@ export async function jogar(c: DadosCampanha, mensagens: Msg[], aoMudar?: (f: Fa
   const sessaoZero = `Linhas (nunca aparecem): ${c.sessaoZero.linhas.trim() || 'nenhuma'}
 Véus (fora de cena): ${c.sessaoZero.veus.trim() || 'nenhum'}
 Progressão: ${progressao === 'xp' ? 'XP' : 'marcos'}`;
+  // Só o que não muda durante a partida: assim o começo de cada chamada repete o do turno anterior e entra no cache do Google.
   const resto = `# AVENTURA (sua preparação; segredos, frente e dilema são só seus até o jogador descobrir)
 ${JSON.stringify(aventura)}
-
-# PERSONAGEM DO JOGADOR (ficha atual)
-${JSON.stringify(ficha)}
 
 # SESSÃO ZERO
 ${sessaoZero}`;
@@ -306,6 +327,22 @@ ${sessaoZero}`;
     if (ultimo?.role === role) ultimo.parts[0].text += `\n${t}`;
     else contents.push({ role, parts: [{ text: t }] });
   }
+
+  let uso: Uso | undefined;
+  const chamar = async (sistema: string) => {
+    const g = await gemini<RespostaMestre>(sistema, comFicha, schemaResposta(progressao));
+    uso = somarUso(uso, g.uso);
+    if (typeof g.dados?.narracao !== 'string' || !Array.isArray(g.dados.sugestoes)) {
+      throw new Error('A resposta do Mestre veio incompleta. Tente de novo.');
+    }
+    return g.dados;
+  };
+  // A ficha muda todo turno: vai no fim, junto da última mensagem, e não no começo da chamada.
+  const fichaAtual = { text: `# PERSONAGEM DO JOGADOR (ficha atual)\n${JSON.stringify(ficha)}` };
+  const ultimo = contents[contents.length - 1];
+  const comFicha: Conteudo[] = ultimo?.role === 'user'
+    ? [...contents.slice(0, -1), { role: 'user', parts: [...ultimo.parts, fichaAtual] }]
+    : [...contents, { role: 'user', parts: [fichaAtual] }];
 
   const jev = await lerChaveJev();
   let recusa: string[] = [];
@@ -321,10 +358,11 @@ ${sessaoZero}`;
       const trechos = await escolherTrechos(jev, SECOES, cena);
       aoMudar?.('mestre');
       const sistema = `${constituicaoMestre(TRECHOS)}\n\n# GUIA (trechos escolhidos para esta cena; o GUIA inteiro continua valendo)\n\n${trechos.map((t) => t.texto).join('\n')}\n\n${resto}`;
-      const r = await gemini<RespostaMestre>(sistema, contents, schemaResposta(progressao));
+      // shortcut: os trechos mudam a cada turno, então com o Jev o cache do Google só pega a constituição.
+      const r = await chamar(sistema);
       aoMudar?.('conferindo');
       recusa = await motivosDeRecusa(jev, GUIA, cena, r);
-      if (!recusa.length) return r;
+      if (!recusa.length) return { resposta: r, uso: uso! };
     } catch (e) {
       console.warn('jev: usando o guia inteiro', e);
     }
@@ -334,18 +372,19 @@ ${sessaoZero}`;
   const aviso = recusa.length
     ? `\n\n# SUA RESPOSTA ANTERIOR FOI RECUSADA\nRefaça a resposta seguindo o GUIA. Motivos:\n${recusa.map((m) => `- ${m}`).join('\n')}`
     : '';
-  return gemini<RespostaMestre>(`${PREFIXO_MESTRE}\n\n${resto}${aviso}`, contents, schemaResposta(progressao));
+  const resposta = await chamar(`${PREFIXO_MESTRE}\n\n${resto}${aviso}`);
+  return { resposta, uso: uso! };
 }
 
 const PREFIXO_CRIADOR = `${CONSTITUICAO_CRIADOR}\n\n# GUIA (texto integral, a regra de ouro)\n\n${GUIA}`;
 
 export async function criarHistoria(pedido: string): Promise<Historia> {
-  const h = await gemini<Historia>(PREFIXO_CRIADOR, [{ role: 'user', parts: [{ text: pedido }] }], SCHEMA_HISTORIA);
-  return { ...h, id: `custom-${Date.now()}`, custom: true };
+  const { dados: h } = await gemini<Historia>(PREFIXO_CRIADOR, [{ role: 'user', parts: [{ text: pedido }] }], SCHEMA_HISTORIA);
+  return normalizarHistoria({ ...h, id: `custom-${Date.now()}`, custom: true });
 }
 
 // Valida a chave do Gemini antes de salvar.
 export async function validarChaveGemini(chave: string) {
-  const r = await fetch(`${API}/models?pageSize=1`, { headers: { 'x-goog-api-key': chave } });
+  const r = await buscar(`${API}/models?pageSize=1`, { headers: { 'x-goog-api-key': chave } }, { quem: 'o Google', ms: 20_000 });
   if (!r.ok) throw new Error(`Chave inválida: ${(await r.json().catch(() => ({}))).error?.message ?? `erro HTTP ${r.status}`}`);
 }

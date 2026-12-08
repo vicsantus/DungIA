@@ -1,4 +1,4 @@
-import type { Atributo, Cenario, Classe, Especie, Pilar, Tom } from '../regras';
+import { type Atributo, ATRIBUTOS, type Cenario, type Classe, CLASSES, type Especie, PERICIAS, type Pilar, type Tom } from '../regras';
 import { DARKSUN_MYSTARA } from './darksun-mystara';
 import { DRAGONLANCE } from './dragonlance';
 import { EBERRON } from './eberron';
@@ -79,4 +79,24 @@ export function filtrar(lista: Historia[], f: Filtro) {
     if (f.faixa && (h.nivel < FAIXAS[f.faixa][1] || h.nivel > FAIXAS[f.faixa][2])) return false;
     return !t || normalizar([h.titulo, h.sinopse, h.local, h.cenario, p.conceito, p.antecedente].join(' ')).includes(t);
   });
+}
+
+// História que veio da IA (aba Criar) é dado de fora: corrige o que quebraria a ficha. Nível fora de 1–20 quebra XP e PV;
+// bônus repetido (FOR, FOR) daria +3. As histórias prontas passam sem mudança (conferido no check).
+export function normalizarHistoria(h: Historia): Historia {
+  const p = h.personagem;
+  const validos = [...new Set((p.bonus ?? []).filter((a) => ATRIBUTOS.includes(a)))];
+  const prioridade = CLASSES[p.classe]?.prioridade ?? ATRIBUTOS;
+  const bonus = [...validos, ...prioridade.filter((a) => !validos.includes(a))].slice(0, 2) as [Atributo, Atributo];
+  return {
+    ...h,
+    nivel: Math.min(20, Math.max(1, Math.round(h.nivel) || 1)),
+    personagem: {
+      ...p,
+      bonus,
+      pericias: (p.pericias ?? []).filter((x) => x in PERICIAS),
+      equipamento: p.equipamento ?? [],
+      ca: Math.min(25, Math.max(8, Math.round(p.ca) || 10)),
+    },
+  };
 }

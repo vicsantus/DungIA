@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { aplicarAumento, aplicarResposta, mod, type Rolagem, resolverRolagem, rolarDoMestre, salvarDaMorte, sinal } from '@/dados';
 import { cabe, cargaMaxima, cargaNo, kg, largar, mover, pesoDe, pesoTotal, recipientes } from '@/itens';
 import { type Fase, jogar, type Msg } from '@/mestre';
+import { somarUso, type Uso } from '@/modelos';
 import {
   type Atributo, ATRIBUTOS, DESCRICAO_ATRIBUTO, DESCRICAO_PERICIA, type Ficha, type Item, NOME_ATRIBUTO, PERICIAS, proficiencia,
   xpProximo,
@@ -37,6 +38,7 @@ export default function Jogo() {
   const alturaHeader = useHeaderHeight();
   const insets = useSafeAreaInsets();
   const [teclado, setTeclado] = useState(false);
+  const enviando = useRef(false); // toque duplo não manda a mesma ação duas vezes
 
   // Edge-to-edge: a tela vai até atrás da barra do Android / indicador do iPhone. Com o teclado aberto, ele cobre essa faixa.
   useEffect(() => {
@@ -48,6 +50,8 @@ export default function Jogo() {
   }, []);
 
   async function enviar(base: Campanha, msg?: Msg): Promise<void> {
+    if (enviando.current) return;
+    enviando.current = true;
     let atual: Campanha = msg ? { ...base, mensagens: [...base.mensagens, msg] } : base;
     let morreuAgora = false;
     setC(atual);
@@ -55,7 +59,7 @@ export default function Jogo() {
     setPensando(true);
     await salvarCampanha(atual);
     try {
-      const r = await jogar(atual, atual.mensagens, setFase);
+      const { resposta: r, uso } = await jogar(atual, atual.mensagens, setFase);
       // Os dados dos monstros: o app rola sozinho, depois do que o Mestre decidiu, e mostra cada resultado.
       const { ficha, textos } = rolarDoMestre(aplicarResposta(atual.ficha, r, atual.sessaoZero.progressao ?? 'xp'), r.rolagens_mestre);
       const subiu = ficha.nivel > atual.ficha.nivel ? ficha.nivel : undefined;
@@ -63,6 +67,7 @@ export default function Jogo() {
       atual = {
         ...atual,
         ficha,
+        uso: somarUso(atual.uso, uso),
         fim: atual.fim || r.fim || ficha.morto,
         mensagens: [
           ...atual.mensagens,
@@ -76,6 +81,7 @@ export default function Jogo() {
       setErro(e instanceof Error ? e.message : String(e));
     } finally {
       setPensando(false);
+      enviando.current = false;
     }
     // Morreu pelo dano desta resposta: o Mestre ainda narra o fim, uma última vez.
     if (morreuAgora) return enviar(atual, { de: 'sistema', texto: `[MORTE] ${atual.ficha.nome} morreu.`, oculto: true });
@@ -86,6 +92,8 @@ export default function Jogo() {
       setC(x);
       if (x && !x.mensagens.length) enviar(x, { de: 'sistema', texto: '[INÍCIO]', oculto: true });
     });
+    // Só ao abrir outra campanha: `enviar` muda a cada render e não deve recarregar a tela.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   if (c === undefined) return <View style={s.tela} />;
@@ -242,14 +250,18 @@ export default function Jogo() {
       </View>
 
       <Modal visible={verFicha} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setVerFicha(false)}>
-        <FichaCompleta c={c} f={f} porXp={porXp} proximo={proximo} mudarItens={mudarItens} salvarFicha={salvarFicha} fechar={() => setVerFicha(false)} />
+        <FichaCompleta
+          c={c} f={f} porXp={porXp} proximo={proximo} ocupado={pensando}
+          mudarItens={mudarItens} salvarFicha={salvarFicha} fechar={() => setVerFicha(false)}
+        />
       </Modal>
     </KeyboardAvoidingView>
   );
 }
 
-function FichaCompleta({ c, f, porXp, proximo, mudarItens, salvarFicha, fechar }: {
-  c: Campanha; f: Ficha; porXp: boolean; proximo?: number; mudarItens: (itens: Item[], largados?: Item[]) => void;
+// `ocupado`: o Mestre está respondendo. Mexer na ficha agora se perderia quando a resposta chegar.
+function FichaCompleta({ c, f, porXp, proximo, ocupado, mudarItens, salvarFicha, fechar }: {
+  c: Campanha; f: Ficha; porXp: boolean; proximo?: number; ocupado: boolean; mudarItens: (itens: Item[], largados?: Item[]) => void;
   salvarFicha: (f: Ficha) => void; fechar: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -268,6 +280,7 @@ function FichaCompleta({ c, f, porXp, proximo, mudarItens, salvarFicha, fechar }
       <Text style={s.meta}>{f.especie} · {f.classe} · {f.antecedente} · Nível {f.nivel}</Text>
       <Text style={s.meta}>PV {f.pv}/{f.pvMax} · CA {f.ca} · Proficiência {sinal(proficiencia(f.nivel))}</Text>
       {porXp ? <Text style={s.meta}>XP {f.xp}{proximo ? ` / ${proximo} para o nível ${f.nivel + 1}` : ' (nível máximo)'}</Text> : null}
+      {ocupado ? <Text style={[s.dica, { color: C.ouro }]}>Espere o Mestre responder para mexer na ficha.</Text> : null}
       <Secao titulo="Atributos">
         {f.aumentos ? (
           <Text style={[s.dica, { marginBottom: 6 }]}>
@@ -281,7 +294,7 @@ function FichaCompleta({ c, f, porXp, proximo, mudarItens, salvarFicha, fechar }
                 {NOME_ATRIBUTO[a]}: {valor(a)} ({sinal(mod(valor(a)))}) ⓘ
               </Text>
             </Pressable>
-            {f.aumentos && pontos.length < 2 && valor(a) < 20 ? (
+            {f.aumentos && !ocupado && pontos.length < 2 && valor(a) < 20 ? (
               <Pressable
                 onPress={() => setPontos([...pontos, a])}
                 style={s.chip}
@@ -295,7 +308,7 @@ function FichaCompleta({ c, f, porXp, proximo, mudarItens, salvarFicha, fechar }
         {atr ? <Text style={s.dica}>{DESCRICAO_ATRIBUTO[atr]}</Text> : null}
         {pontos.length ? (
           <View style={{ gap: 8, marginTop: 8 }}>
-            <Botao titulo="Confirmar aumento" desabilitado={pontos.length !== 2} onPress={confirmarAumento} />
+            <Botao titulo="Confirmar aumento" desabilitado={ocupado || pontos.length !== 2} onPress={confirmarAumento} />
             <Botao titulo="Desfazer" secundario onPress={() => setPontos([])} />
           </View>
         ) : null}
@@ -307,7 +320,7 @@ function FichaCompleta({ c, f, porXp, proximo, mudarItens, salvarFicha, fechar }
         {per ? <Text style={s.dica}>{per}{PERICIAS[per] ? ` (${PERICIAS[per]})` : ''}: {DESCRICAO_PERICIA[per] ?? ''} Você soma {sinal(proficiencia(f.nivel))} de proficiência.</Text> : null}
       </Secao>
       <Secao titulo="Inventário">
-        <Inventario f={f} mudar={mudarItens} />
+        <Inventario f={f} mudar={mudarItens} ocupado={ocupado} />
         <View style={{ marginTop: 8 }}><Ajuda t="inventario" rotulo="Como funciona" /></View>
       </Secao>
       {f.magias.length ? <Secao titulo="Magias"><Text style={s.item}>{f.magias.join(', ')}</Text></Secao> : null}
@@ -315,6 +328,9 @@ function FichaCompleta({ c, f, porXp, proximo, mudarItens, salvarFicha, fechar }
         <Text style={s.item}>Linhas: {c.sessaoZero.linhas || 'nenhuma'}</Text>
         <Text style={s.item}>Véus: {c.sessaoZero.veus || 'nenhum'}</Text>
         <Text style={s.item}>Progressão: {porXp ? 'XP' : 'marcos'}</Text>
+      </Secao>
+      <Secao titulo="Custo desta partida">
+        <Custo uso={c.uso} />
       </Secao>
       <Botao titulo="Fechar" secundario onPress={fechar} />
     </ScrollView>
@@ -337,7 +353,20 @@ function confirmar(titulo: string, msg: string, faz: () => void) {
   Alert.alert(titulo, msg, [{ text: 'Cancelar', style: 'cancel' }, { text: 'Largar', style: 'destructive', onPress: faz }]);
 }
 
-function Inventario({ f, mudar }: { f: Ficha; mudar: (itens: Item[], largados?: Item[]) => void }) {
+function Custo({ uso }: { uso?: Uso }) {
+  if (!uso) return <Text style={s.meta}>Ainda sem medição (partidas antigas só contam daqui para frente).</Text>;
+  const mil = (n: number) => `${(n / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil`;
+  const pctCache = uso.entrada ? Math.round((uso.cache / uso.entrada) * 100) : 0;
+  return (
+    <View style={{ gap: 4 }}>
+      <Text style={s.item}>≈ US$ {uso.usd.toLocaleString('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}{uso.semPreco ? ' (sem o modelo digitado)' : ''}</Text>
+      <Text style={s.meta}>{uso.chamadas} chamadas ao Gemini · entrada {mil(uso.entrada)} tokens ({pctCache}% do cache) · saída {mil(uso.saida)}</Text>
+      <Text style={s.meta}>Estimativa pelos preços do plano pago. Não inclui o Jev nem a criação de histórias.</Text>
+    </View>
+  );
+}
+
+function Inventario({ f, mudar, ocupado }: { f: Ficha; mudar: (itens: Item[], largados?: Item[]) => void; ocupado: boolean }) {
   const [aberto, setAberto] = useState<string>();
   const recs = recipientes(f.itens);
   const total = pesoTotal(f.itens);
@@ -377,7 +406,7 @@ function Inventario({ f, mudar }: { f: Ficha; mudar: (itens: Item[], largados?: 
                   <Text style={[s.item, { flex: 1 }, aberto === i.id && { color: C.ouro }]}>{i.nome}{i.qtd > 1 ? ` ×${i.qtd}` : ''}</Text>
                   <Text style={s.meta}>{kg(pesoDe(i))}</Text>
                 </Pressable>
-                {aberto === i.id ? (
+                {aberto === i.id && !ocupado ? (
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', paddingBottom: 6 }}>
                     {i.local !== 'corpo' ? <Chip label="Equipar" onPress={() => fazer(mover(f.itens, i.id, 'corpo'))} /> : null}
                     {i.capacidade ? null : recs.filter((r) => r.id !== i.local).map((r) =>

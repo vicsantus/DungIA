@@ -7,11 +7,11 @@ import { Platform } from 'react-native';
 import { type FichaAntiga, migrarFicha } from './dados';
 import type { Historia } from './historias';
 import type { DadosCampanha, Msg } from './mestre';
-import { modeloValido } from './modelos';
+import { modeloValido, type Uso } from './modelos';
 import { apagarRemoto, puxarTudo, subir, usuario } from './conta';
 import { type Item, planejarSync } from './sincronia';
 
-export type Campanha = DadosCampanha & { id: string; mensagens: Msg[]; fim?: boolean; atualizada: number };
+export type Campanha = DadosCampanha & { id: string; mensagens: Msg[]; fim?: boolean; atualizada: number; uso?: Uso };
 
 const C = 'campanha:';
 const H = 'historia:';
@@ -50,7 +50,15 @@ export const salvarModelo = async (v: string) => { await AsyncStorage.setItem('m
 async function listar<T>(prefixo: string): Promise<T[]> {
   const chaves = (await AsyncStorage.getAllKeys()).filter((k) => k.startsWith(prefixo));
   const pares = await AsyncStorage.multiGet(chaves);
-  return pares.flatMap(([, v]) => (v ? [JSON.parse(v) as T] : []));
+  // Um registro corrompido não pode esconder todos os outros.
+  return pares.flatMap(([k, v]) => {
+    try {
+      return v ? [JSON.parse(v) as T] : [];
+    } catch {
+      console.warn('registro ilegível ignorado', k);
+      return [];
+    }
+  });
 }
 
 // Campanhas salvas antes do XP e do inventário por peso são atualizadas ao ler.

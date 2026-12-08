@@ -8,11 +8,12 @@ import {
   sugerirAtributos,
 } from '../src/dados';
 import { GUIA } from '../src/guia';
-import { filtrar, HISTORIAS } from '../src/historias';
-import { cabe, catalogar, criarItens, largar, mover, perderItem, recipientes } from '../src/itens';
+import { filtrar, HISTORIAS, type Historia, normalizarHistoria } from '../src/historias';
+import { cabe, catalogar, criarItens, ganharItem, largar, mover, perderItem, recipientes } from '../src/itens';
 import { filtrarTrechos, LIMIAR_VIOLACAO, motivos, secoesDoGuia } from '../src/jev';
 import { topico } from '../src/manual';
-import { dicaModelo, modeloPadrao, modeloValido, opcoesModelo } from '../src/modelos';
+import { custoChamada, dicaModelo, modeloPadrao, modeloValido, opcoesModelo, somarUso } from '../src/modelos';
+import { buscar } from '../src/rede';
 import { chaveDoSave, nomeSave, planejarSync } from '../src/sincronia';
 import {
   ARRANJO_PADRAO, ATRIBUTOS, aumentosAte, CENARIOS, DESCRICAO_PERICIA, ESPECIES, type Ficha, NOMES_CLASSES, PERICIAS, PILARES, TONS,
@@ -263,4 +264,61 @@ for (const chave of ['perfil', 'campanha:1764612345678', 'historia:custom-176461
   assert.equal(chaveDoSave(nomeSave(chave)), chave);
 }
 
-console.log('check ok:', { porClasse, porEspecie, porPilar });
+// --- Moedas, pilhas e perda com quantidade ---
+assert.deepEqual([catalogar('20 moedas de ouro').qtd, catalogar('20 moedas de ouro').kg], [20, 0.01], 'moeda: 50 = 0,5 kg');
+assert.equal(catalogar('Peças de prata').kg, 0.01);
+const bolso = [{ id: 'm', nome: 'Moedas de ouro', kg: 0.01, qtd: 5, local: 'corpo' }, { id: 's', nome: 'Saco', kg: 0.25, qtd: 1, local: 'corpo', capacidade: 15 }];
+const somou = ganharItem(bolso, { nome: '10 moedas de ouro', kg: 0.01 }, () => 'novo');
+assert.deepEqual(somou.map((i) => [i.nome, i.qtd]), [['Moedas de ouro', 15], ['Saco', 1]], 'mesma pilha soma');
+assert.equal(ganharItem(bolso, 'Saco', () => 'novo').length, 3, 'recipiente não empilha');
+assert.equal(ganharItem(bolso, 'Adaga', () => 'novo').at(-1)!.nome, 'Adaga');
+assert.equal(perderItem(somou, '10 moedas de ouro').find((i) => i.nome === 'Moedas de ouro')!.qtd, 5, 'perde a quantidade dita');
+assert.equal(perderItem(bolso, '10 moedas de ouro').some((i) => i.nome === 'Moedas de ouro'), false, 'perder mais do que tem acaba com a pilha');
+assert.equal(aplicarResposta({ ...ficha, itens: bolso }, { itens_ganhos: [{ nome: '3 moedas de ouro', kg: 0.01 }] }).itens[0].qtd, 8);
+
+// --- Expressões de dado inválidas ---
+assert.equal(rolarExpressao('0d6'), null);
+assert.equal(rolarExpressao('1d0'), null);
+assert.equal(rolarExpressao('2d6+1', seq(face(3, 6)))!.total, 7);
+
+// --- História vinda da IA é corrigida; as prontas passam sem mudança ---
+for (const h of HISTORIAS) assert.deepEqual(normalizarHistoria(h), h, `história pronta ${h.id} mudou na validação`);
+const torta = { ...HISTORIAS[0], nivel: 25, personagem: { ...HISTORIAS[0].personagem, classe: 'Guerreiro', bonus: ['FOR', 'FOR'], pericias: ['Atletismo', 'Voar'], ca: 99 } } as Historia;
+const certa = normalizarHistoria(torta);
+assert.deepEqual([certa.nivel, certa.personagem.bonus, certa.personagem.pericias, certa.personagem.ca], [20, ['FOR', 'CON'], ['Atletismo'], 25]);
+assert.equal(normalizarHistoria({ ...torta, nivel: 0 }).nivel, 1);
+
+// --- Custo do Gemini ---
+const meta = { promptTokenCount: 20000, cachedContentTokenCount: 15000, candidatesTokenCount: 400, thoughtsTokenCount: 100 };
+const c31 = custoChamada('gemini-3.1-flash-lite', meta);
+// 5000 × 0,25 + 15000 × 0,025 + 500 × 1,50 = 1250 + 375 + 750 = 2375 por 1M → US$ 0,002375
+assert.ok(Math.abs(c31.usd - 0.002375) < 1e-12, `custo 3.1: ${c31.usd}`);
+assert.deepEqual([c31.entrada, c31.cache, c31.saida, c31.chamadas, c31.semPreco], [20000, 15000, 500, 1, undefined]);
+assert.equal(custoChamada('meu-modelo', meta).semPreco, true, 'modelo digitado: sem preço');
+assert.equal(custoChamada('meu-modelo', meta).usd, 0);
+const antes27 = custoChamada('gemini-3.8-flash', { promptTokenCount: 1e6 }, new Date(2026, 11, 31).getTime()).usd;
+const depois27 = custoChamada('gemini-3.8-flash', { promptTokenCount: 1e6 }, new Date(2027, 0, 1).getTime()).usd;
+assert.deepEqual([antes27, depois27], [0.75, 1.5], '3.8 Flash dobra em 2027');
+const total = somarUso(somarUso(undefined, c31), custoChamada('meu-modelo', meta));
+assert.deepEqual([total.chamadas, total.entrada, total.semPreco], [2, 40000, true]);
+
+// --- Rede: nova tentativa em sobrecarga, prazo e falta de internet (assíncrono: o check roda como CommonJS) ---
+async function testarRede() {
+  const fetchOriginal = globalThis.fetch;
+  let chamadas = 0;
+  globalThis.fetch = (async () => new Response('{}', { status: ++chamadas === 1 ? 503 : 200 })) as typeof fetch;
+  assert.equal((await buscar('x', {}, { quem: 'o teste', espera: 0 })).status, 200);
+  assert.equal(chamadas, 2, '503 tenta de novo uma vez');
+  chamadas = 0;
+  globalThis.fetch = (async () => new Response('{}', { status: 503 })) as typeof fetch;
+  assert.equal((await buscar('x', {}, { quem: 'o teste', espera: 0 })).status, 503, 'só uma nova tentativa');
+  globalThis.fetch = (async () => { throw new TypeError('Network request failed'); }) as typeof fetch;
+  await assert.rejects(buscar('x', {}, { quem: 'o teste' }), /Não consegui falar com o teste/);
+  globalThis.fetch = ((_: string, init: RequestInit) => new Promise((_ok, falha) =>
+    init.signal!.addEventListener('abort', () => falha(new Error('abort'))))) as typeof fetch;
+  await assert.rejects(buscar('x', {}, { quem: 'o teste', ms: 10 }), /demorou demais/);
+  globalThis.fetch = fetchOriginal;
+}
+
+// Falha aqui vira rejeição não tratada: o Node sai com erro.
+testarRede().then(() => console.log('check ok:', { porClasse, porEspecie, porPilar }));
