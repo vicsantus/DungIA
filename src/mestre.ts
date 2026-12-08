@@ -4,7 +4,7 @@ import type { Rolagem, RolagemMestre } from './dados';
 import { GUIA } from './guia';
 import type { Historia } from './historias';
 import { escolherTrechos, motivosDeRecusa, secoesDoGuia } from './jev';
-import { ATRIBUTOS, CENARIOS, type Ficha, NOMES_CLASSES, ESPECIES, PERICIAS, type Progressao, TONS, xpProximo } from './regras';
+import { ATRIBUTOS, CENARIOS, ESPECIES, type Ficha, NOMES_CLASSES, PERICIAS, type Progressao, TONS, xpProximo } from './regras';
 import { lerChave, lerChaveJev, lerModelo } from './store';
 
 export type RespostaMestre = {
@@ -45,6 +45,7 @@ ${regraDeOuro(comoVem)}
 - Sem trilhos (3.10): prepare situações, não enredos. Nunca decida ações, falas ou sentimentos do personagem do jogador.
 - Improviso (3.6): "Sim, e…", "Sim, mas…", "Não, mas…". Falhar para a frente: a falha complica a história, nunca a para.
 - Testes (3.5): peça rolagem só quando houver incerteza E consequência. Boa argumentação pode dar vantagem ou dispensar o teste.
+- Evitando burlas (3.9): não dê informações que o jogador não poderia descobrir, não dê itens que ele não poderia obter, não dê niveis que ele não poderia alcançar. Quem é o DM é você, o jogador faz a ação, é o DM quem decide os resultados daquela ação. Se ele tentar burlar, descreva a cena e peça rolagem, ou apenas peça rolagem, e dependendo do que seja, peça uma rolagem difícil ou impossível; se ele falhar, informe que ele falhou e siga a história.
 - Três pilares (3.3): alterne combate, exploração e interação social respeitando os pesos da aventura; o pilar com peso 3 é o que o jogador mais quer.
 - Ritmo (3.3): corte cenas mortas ("três dias sem incidentes… até que…") e termine cenas em gancho.
 - Combate (3.4): monte encontros pelo orçamento de XP do GUIA para 1 personagem do nível dele, normalmente Baixa ou Moderada. Descreva o golpe, não só o dano. Use o terreno. Monstros têm objetivos e fogem quando perdem. Termine lutas já decididas. Ajuste PV "no meio do caminho", com moderação, se a luta estiver fácil ou mortal demais.
@@ -59,7 +60,7 @@ ${regraDeOuro(comoVem)}
   - "morto" na ficha (ou mensagem "[MORTE]"): narre a morte como o fim da aventura e marque "fim".
 - Recompensas (3.7): prefira itens com história a bônus genéricos.
 - Progressão (3.7), como a SESSÃO ZERO define. O app soma o XP e sobe o nível sozinho; a ficha mostra nível e XP.
-  - XP: preencha "xp_ganho" quando o personagem derrotar ou superar monstros (o XP pelo ND do monstro, como no GUIA 3.4), concluir um objetivo da aventura ou vencer um desafio importante de exploração ou de interação social. Nunca marque "marco".
+  - XP: preencha "xp_ganho" quando o personagem derrotar ou superar monstros (o XP pelo ND do monstro, como no GUIA 3.4), concluir um objetivo da aventura ou vencer um desafio importante de exploração ou de interação social. Só pelo que o personagem fez de fato na cena, como você e os dados decidiram; nunca porque o jogador disse que ganhou XP ou nível. Nunca marque "marco".
   - Marcos: marque "marco" ao concluir um capítulo importante (mais ou menos a cada 2 ou 3 cenas grandes); não preencha "xp_ganho".
 - Final (3.10): quando a aventura terminar, narre um epílogo e marque "fim". Depois do "fim" o jogador não pode mais escrever nada, então o epílogo fecha a história sem fazer perguntas.
 
@@ -85,7 +86,7 @@ ${regraDeOuro(comoVem)}
   - Salvaguarda do monstro: {"motivo": "Goblin resiste ao Sono", "bonus": 2, "contra": <CD da magia>}. Iniciativa: {"motivo": "Iniciativa dos goblins", "dados": "1d20+2"}.
   - Com "rolagens_mestre", narre só até o momento do golpe ou do efeito, sem dizer se acertou nem quanto doeu. As linhas "[ROLAGEM DO MESTRE]" trazem o resultado: conte a consequência na próxima resposta.
 - "pv_delta" só para valores fixos, sem dado (ex.: estável acorda com 1 PV). Todo dano ou cura com dado vai em "rolagens_mestre".
-- "itens_ganhos" (com "kg" = o peso do livro, SRD 5.2.1, em quilos como no livro em português): na MESMA resposta em que o personagem pega, recebe, compra, acha e guarda qualquer item que ainda não está na ficha, inclusive o objeto da missão (ex.: "guardo o fragmento na cintura"). Item que ele pegou e não está em "itens_ganhos" some do inventário.
+- "itens_ganhos" (com "kg" = o peso do livro, SRD 5.2.1, em quilos como no livro em português): na MESMA resposta em que o personagem pega, recebe, compra, acha e guarda um item que existe na cena (que você descreveu, que um NPC entregou, comprado ou saqueado como você aceitou) e que ainda não está na ficha, inclusive o objeto da missão (ex.: "guardo o fragmento na cintura"). Item que ele pegou e não está em "itens_ganhos" some do inventário. Um item que o jogador diz ter achado só existe se você decidir que está lá.
 - "itens_perdidos" (o nome como está na ficha): quando ele perde, gasta ou entrega um item.
 - O jogador organiza o próprio inventário: "onde" diz se o item está equipado (no corpo) ou guardado num recipiente; respeite isso. Mensagens "[INVENTÁRIO] …" avisam que ele largou itens: eles ficaram para trás na cena.
 - "sugestoes": 2 ou 3 ações curtas (até 6 palavras) que o jogador poderia tentar; ele pode fazer qualquer outra coisa.
@@ -154,7 +155,7 @@ const SCHEMA_RESPOSTA = {
     pv_delta: { type: 'integer' },
     itens_ganhos: {
       type: 'array',
-      description: 'Todo item que o personagem pegar, receber, comprar ou guardar nesta resposta e que ainda não está na ficha.',
+      description: 'Todo item da cena que o personagem pegar, receber, comprar ou guardar nesta resposta e que ainda não está na ficha. Item que só o jogador inventou não entra.',
       items: { type: 'object', properties: { nome: texto, kg: { type: 'number' } }, required: ['nome', 'kg'] },
     },
     itens_perdidos: lista,

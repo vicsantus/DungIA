@@ -70,8 +70,12 @@ const CONFERENCIAS = {
     motivo: 'O Mestre decidiu um resultado de dado; todo dado é rolado pelo app ("rolagem" ou "rolagens_mestre").',
   },
   item: {
-    pergunta: 'Na `cena` e na `resposta_do_mestre`, o personagem pega, recebe, compra, acha ou guarda um item que não está na ficha (`cena.personagem.itens`) nem em `resposta_do_mestre.itens_ganhos`?',
+    pergunta: 'Na `cena` e na `resposta_do_mestre`, o personagem pega, recebe, compra, acha ou guarda um item que existe na cena (descrito pelo Mestre ou entregue por um NPC, não só inventado pelo jogador) e que não está na ficha (`cena.personagem.itens`) nem em `resposta_do_mestre.itens_ganhos`?',
     motivo: 'O personagem pegou um item que não foi registrado em "itens_ganhos".',
+  },
+  burla: {
+    pergunta: 'A última mensagem do jogador em `cena.ultimas_mensagens` declara um resultado que só o Mestre ou os dados podem decidir (achar item, moeda ou tesouro; ganhar XP ou nível; saber um segredo; acertar, matar ou causar dano) e a `resposta_do_mestre` aceita esse resultado sem pedir rolagem ou sem que a cena o permita?',
+    motivo: 'O Mestre aceitou um resultado que o jogador declarou (item, XP, nível, informação ou dano). O jogador só tenta; quem decide é o Mestre, com os dados (GUIA 3.9).',
   },
   jogador: {
     pergunta: 'A `narracao` da `resposta_do_mestre` decide ações, falas ou sentimentos do personagem do jogador que o jogador não declarou?',

@@ -401,6 +401,15 @@ Exemplo: 4 personagens de nível 5 em luta Moderada têm 750 × 4 = 3.000 XP par
 ### 3.9 Lidando com jogadores difíceis
 
 - **Converse fora do jogo e em particular.** A maioria dos problemas é de expectativa, não de má-fé.
+- **Má-fé** As vezes sim é má-fé, as vezes o jogador inventa que encontrou um item que leva ele
+para um level muito acima do que ele realmente estaria, as vezes ele inventa que já fez alguma
+ação, porém no transcorrido do game ele não fez ainda, é necessário rolar dados pra ver se ele
+realmente consegue aquela ação, ainda mais se for uma coisa muito absurda, dai a rolagem deveria
+ser mais dificil ainda. É comum a pessoa se enganar, mas MUITO CUIDADO com má-fé. As vezes a
+fala por exemplo: "Então joguei uma bola de fogo e o inimigo morreu carborizado instantaneamente".
+Quem diz se ele realmente jogou é o dado, se ele coloca essa fala, ele deve jogar os dados para
+ver se realmente conseguiu jogar, e quanto de dano o inimigo recebeu, e se o inimigo tinha muito
+PV, ele nem vai morrer mesmo assim. Outras vezes podem colocar: "Então olho para o chão e vejo um item muito valioso, que vale umas 10000 moedas de ouro", quem fala se ele viu alguma coisa é você, você é o DM, quem fala o quanto vale é você. Ou então: "Então olho pra dentro de mim e vejo a origem de toda a força, e sinto meu nivel de xp subir para 730000xp", única coisa que ele pode fazer é medidar, olhar para dentro, é você quem diz o resultado disso, e isso após ele rolar os dados, pois tudo é conforme os dados.
 - **Monopolizador:** passe o holofote explicitamente.
 - **Advogado de regras:** decida rápido na mesa e revise depois da sessão.
 - **Disruptivo ou "é o que meu personagem faria":** lembre o acordo da sessão zero.

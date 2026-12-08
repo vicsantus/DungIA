@@ -1,9 +1,7 @@
 // Self-check: npm run check. Falha (assert) se as histórias fugirem das listas do guia,
 // se a cobertura de filtros quebrar ou se dados/fichas calcularem errado.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import {
   aplicarAumento, aplicarResposta, migrarFicha, mod, pvMaximo, resolverRolagem, rolar4d6, rolarDoMestre, rolarExpressao, salvarDaMorte,
@@ -163,11 +161,12 @@ assert.equal(rolarDoMestre(ficha, [{ motivo: 'Queda', dados: '20d1', no_jogador:
 assert.equal(rolarDoMestre(ficha, [orc, orc], seq(face(15, 20), face(4, 12))).ficha.pv, 0, 'duas rolagens somam');
 
 // --- Jev: cada conferência acima do limiar vira um motivo de recusa ---
-assert.deepEqual(motivos({ viola: { noul: 0.1 }, antecipa: { noul: 0.1 }, inventa: { noul: 0.1 }, item: { noul: 0.1 }, jogador: { noul: 0.1 } }), []);
-const recusa = motivos({ viola: { noul: 0.1 }, antecipa: { noul: LIMIAR_VIOLACAO }, inventa: { noul: 0.1 }, item: { noul: 0.9 }, jogador: { noul: 0.1 } });
+assert.deepEqual(motivos({ viola: { noul: 0.1 }, antecipa: { noul: 0.1 }, inventa: { noul: 0.1 }, item: { noul: 0.1 }, burla: { noul: 0.1 }, jogador: { noul: 0.1 } }), []);
+const recusa = motivos({ viola: { noul: 0.1 }, antecipa: { noul: LIMIAR_VIOLACAO }, inventa: { noul: 0.1 }, item: { noul: 0.9 }, burla: { noul: 0.1 }, jogador: { noul: 0.1 } });
 assert.equal(recusa.length, 2);
 assert.match(recusa.join(' '), /antes do dado.*itens_ganhos/);
-assert.equal(motivos({}).length, 5, 'sem resposta do Jev: recusa (refaz com o guia inteiro)');
+assert.equal(motivos({}).length, 6, 'sem resposta do Jev: recusa (refaz com o guia inteiro)');
+assert.match(motivos({ viola: { noul: 0 }, antecipa: { noul: 0 }, inventa: { noul: 0 }, item: { noul: 0 }, burla: { noul: 0.8 }, jogador: { noul: 0 } }).join(), /declarou.*GUIA 3\.9/, 'burla aceita: recusa');
 
 // --- Aumento de atributo (níveis 4, 8, 12, 16; Guerreiro 6 e 14; Ladino 10) ---
 assert.deepEqual([aumentosAte('Guerreiro', 6), aumentosAte('Ladino', 10), aumentosAte('Mago', 3)], [2, 3, 0]);
